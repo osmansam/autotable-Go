@@ -160,7 +160,10 @@ func (p *vercelDomainProvider) Verify(ctx context.Context, t models.DomainDeploy
 		return models.ProviderDomainState{}, err
 	}
 	var d vercelDomain
-	_, err := p.call(ctx, t, "POST", p.projectPath(t, host)+"/verify", nil, struct{}{}, &d)
+	status, err := p.call(ctx, t, "POST", p.projectPath(t, host)+"/verify", nil, struct{}{}, &d)
+	if status == 400 {
+		return models.ProviderDomainState{}, &DomainProviderError{Code: "provider_verification_pending", RetryAfter: time.Minute}
+	}
 	if err != nil {
 		return models.ProviderDomainState{}, err
 	}

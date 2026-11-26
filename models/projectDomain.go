@@ -16,7 +16,10 @@ const (
 )
 
 type DomainScope struct{ TenantID, ProjectID primitive.ObjectID }
-type DomainAllowance struct{ ProjectLimit, TenantLimit int }
+type DomainAllowance struct {
+	ProjectLimit int `json:"projectLimit"`
+	TenantLimit  int `json:"tenantLimit"`
+}
 type DomainDNSRecord struct {
 	Type  string `bson:"type" json:"type"`
 	Name  string `bson:"name" json:"name"`

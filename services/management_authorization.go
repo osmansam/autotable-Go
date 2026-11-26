@@ -28,6 +28,8 @@ const (
 	PermissionTenantBrandingRead         ManagementPermission = "tenant.branding.read"
 	PermissionTenantBrandingManage       ManagementPermission = "tenant.branding.manage"
 	PermissionProjectConfigRead          ManagementPermission = "project.config.read"
+	PermissionProjectDomainsRead         ManagementPermission = "project.domains.read"
+	PermissionProjectDomainsManage       ManagementPermission = "project.domains.manage"
 	PermissionProjectSchemaWrite         ManagementPermission = "project.schema.write"
 	PermissionProjectSchemaDelete        ManagementPermission = "project.schema.delete"
 	PermissionProjectCacheReset          ManagementPermission = "project.cache.reset"
@@ -87,6 +89,8 @@ var managementPermissionRoles = map[ManagementPermission][]string{
 	PermissionTenantBrandingRead:         {models.TenantRoleOwner, models.TenantRoleAdmin, models.TenantRoleBilling, models.TenantRoleAuditor},
 	PermissionTenantBrandingManage:       {models.TenantRoleOwner, models.TenantRoleAdmin},
 	PermissionProjectConfigRead:          {models.ProjectRoleAdmin, models.ProjectRoleDeveloper, models.ProjectRoleEditor, models.ProjectRoleViewer, models.ProjectRoleSupport},
+	PermissionProjectDomainsRead:         {models.ProjectRoleAdmin, models.ProjectRoleDeveloper, models.ProjectRoleEditor, models.ProjectRoleViewer, models.ProjectRoleSupport},
+	PermissionProjectDomainsManage:       {models.ProjectRoleAdmin},
 	PermissionProjectSchemaWrite:         {models.ProjectRoleAdmin, models.ProjectRoleDeveloper},
 	PermissionProjectSchemaDelete:        {models.ProjectRoleAdmin},
 	PermissionProjectCacheReset:          {models.ProjectRoleAdmin},

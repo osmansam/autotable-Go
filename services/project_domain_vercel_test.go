@@ -148,3 +148,10 @@ func TestDomainVercelSubdomainUsesPreferredCNAME(t *testing.T) {
 		t.Fatalf("wrong DNS recommendation: %+v %v", state, err)
 	}
 }
+
+func TestDomainVercelPendingVerificationKeepsAutomaticChecks(t *testing.T){
+	p:=NewVercelDomainProvider(&http.Client{Transport:domainRoundTrip(func(r *http.Request)(*http.Response,error){return domainHTTP(400,`{"error":{"code":"verification_failed","message":"TXT not propagated"}}`),nil})},func(string)(string,error){return "key",nil})
+	_,err:=p.Verify(context.Background(),domainTestTarget(),"example.com")
+	var pe *DomainProviderError
+	if !errors.As(err,&pe)||pe.Permanent||pe.Ambiguous||pe.Code!="provider_verification_pending"{t.Fatalf("pending provider verification stopped automatic checks: %v",err)}
+}
