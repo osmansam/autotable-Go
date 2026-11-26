@@ -117,28 +117,31 @@ func (r *ProjectDomainRepository) FinishCheck(ctx context.Context, in models.Dom
 		if n != 1 {
 			return ErrDomainVersion
 		}
-		if in.Ownership.Status == models.DomainReady && d.Ownership.Status != models.DomainReady {
-			if !in.Now.Before(d.ReservationExpiresAt) || !in.Ownership.CheckedAt.Before(d.ReservationExpiresAt) {
-				return ErrDomainBusy
+		preserveActive := d.Status == "active" && in.FailureCode != ""
+		if !preserveActive {
+			if in.Ownership.Status == models.DomainReady && d.Ownership.Status != models.DomainReady {
+				if !in.Now.Before(d.ReservationExpiresAt) || !in.Ownership.CheckedAt.Before(d.ReservationExpiresAt) {
+					return ErrDomainBusy
+				}
+				d.Ownership = in.Ownership
+			} else if d.Ownership.Status != models.DomainReady && in.Ownership.Status != "" {
+				d.Ownership = in.Ownership
 			}
-			d.Ownership = in.Ownership
-		} else if d.Ownership.Status != models.DomainReady && in.Ownership.Status != "" {
-			d.Ownership = in.Ownership
-		}
-		if in.State.Ownership.Status != "" {
-			d.ProviderOwnership = in.State.Ownership
-		}
-		if in.State.DNS.Status != "" {
-			d.DNS = in.State.DNS
-		}
-		if in.State.TLS.Status != "" {
-			d.TLS = in.State.TLS
-		}
-		if in.State.Routing.Status != "" {
-			d.Routing = in.State.Routing
-		}
-		if in.State.DNSRecords != nil {
-			d.DNSRecords = in.State.DNSRecords
+			if in.State.Ownership.Status != "" {
+				d.ProviderOwnership = in.State.Ownership
+			}
+			if in.State.DNS.Status != "" {
+				d.DNS = in.State.DNS
+			}
+			if in.State.TLS.Status != "" {
+				d.TLS = in.State.TLS
+			}
+			if in.State.Routing.Status != "" {
+				d.Routing = in.State.Routing
+			}
+			if in.State.DNSRecords != nil {
+				d.DNSRecords = in.State.DNSRecords
+			}
 		}
 		d.LastCheckedAt = &in.Now
 		d.UpdatedAt = in.Now
@@ -151,7 +154,10 @@ func (r *ProjectDomainRepository) FinishCheck(ctx context.Context, in models.Dom
 		}
 		d.Status = "pending"
 		allReady := in.State.Attached && d.Ownership.Status == models.DomainReady && d.ProviderOwnership.Status == models.DomainReady && d.DNS.Status == models.DomainReady && d.TLS.Status == models.DomainReady && d.Routing.Status == models.DomainReady
-		if allReady && in.FailureCode == "" {
+		if preserveActive {
+			d.Status = "active"
+			d.LastErrorMessage = "Domain check is temporarily unavailable"
+		} else if allReady && in.FailureCode == "" {
 			projects, err := r.db.Collection("projects").CountDocuments(sc, bson.M{"_id": d.ProjectID, "tenantId": d.TenantID, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}})
 			if err != nil {
 				return err
@@ -188,7 +194,11 @@ func (r *ProjectDomainRepository) FinishCheck(ctx context.Context, in models.Dom
 		if err = r.FinishJob(sc, in.Job, "done"); err != nil {
 			return err
 		}
-		return r.domainAudit(sc, *d, primitive.NilObjectID, "check_"+d.Status, in.Now)
+		action := "check_" + d.Status
+		if in.FailureCode != "" {
+			action = "check_error"
+		}
+		return r.domainAudit(sc, *d, primitive.NilObjectID, action, in.Now)
 	})
 }
 func (r *ProjectDomainRepository) ExpireUnverifiedClaims(ctx context.Context, now time.Time) error {
@@ -272,5 +282,46 @@ func (r *ProjectDomainRepository) ReleaseSettledClaim(ctx context.Context, j mod
 			return err
 		}
 		return r.FinishJob(sc, j, "done")
+	})
+}
+
+func (r *ProjectDomainRepository) RecordRemovalFailure(ctx context.Context, j models.DomainJob, now, due time.Time, code string, terminal bool) error {
+	return r.withDomainTransaction(ctx, jobScope(j), func(sc mongo.SessionContext) error {
+		d, err := r.Get(sc, jobScope(j), j.DomainID)
+		if err != nil {
+			return err
+		}
+		if d.Version != j.Version || d.Status != "removing" {
+			return ErrDomainVersion
+		}
+		if d.OperationState == "quarantined" || d.OperationState == "reconciling" {
+			return ErrDomainQuarantined
+		}
+		n, err := r.db.Collection("project_domain_jobs").CountDocuments(sc, jobLeaseFilter(j))
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrDomainVersion
+		}
+		d.UpdatedAt = now
+		d.LastErrorCode = code
+		d.LastErrorMessage = "Domain removal will retry"
+		d.OperationState = "queued"
+		d.NextAttemptAt = &due
+		status := "queued"
+		if terminal {
+			status = "failed"
+			d.OperationState = "failed"
+			d.NextAttemptAt = nil
+			d.LastErrorMessage = "Domain removal needs attention; retry or contact support"
+		}
+		if _, err = r.db.Collection("project_domains").ReplaceOne(sc, bson.M{"_id": d.ID}, d); err != nil {
+			return err
+		}
+		if _, err = r.db.Collection("project_domain_jobs").UpdateOne(sc, jobLeaseFilter(j), bson.M{"$set": bson.M{"status": status, "dueAt": due}}); err != nil {
+			return err
+		}
+		return r.domainAudit(sc, *d, primitive.NilObjectID, "remove_"+status, now)
 	})
 }

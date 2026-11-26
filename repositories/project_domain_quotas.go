@@ -10,6 +10,9 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/readconcern"
+	"go.mongodb.org/mongo-driver/mongo/readpref"
+	"go.mongodb.org/mongo-driver/mongo/writeconcern"
 )
 
 var (
@@ -32,7 +35,7 @@ func (r *ProjectDomainRepository) withDomainTransaction(ctx context.Context, sco
 	if scope.TenantID.IsZero() || scope.ProjectID.IsZero() {
 		return ErrDomainNotFound
 	}
-	_, err := r.db.Collection("project_domain_guards").UpdateOne(ctx, bson.M{"_id": scope.TenantID}, bson.M{"$setOnInsert": bson.M{"revision": int64(0)}}, options.Update().SetUpsert(true))
+	_, err := r.db.Collection("project_domain_guards", options.Collection().SetWriteConcern(writeconcern.Majority())).UpdateOne(ctx, bson.M{"_id": scope.TenantID}, bson.M{"$setOnInsert": bson.M{"revision": int64(0)}}, options.Update().SetUpsert(true))
 	if err != nil && !mongo.IsDuplicateKeyError(err) {
 		return err
 	}
@@ -46,7 +49,7 @@ func (r *ProjectDomainRepository) withDomainTransaction(ctx context.Context, sco
 			return nil, err
 		}
 		return nil, fn(sc)
-	})
+	}, options.Transaction().SetReadConcern(readconcern.Snapshot()).SetWriteConcern(writeconcern.Majority()).SetReadPreference(readpref.Primary()))
 	return err
 }
 func (r *ProjectDomainRepository) guardProject(ctx context.Context, scope models.DomainScope, active bool) error {

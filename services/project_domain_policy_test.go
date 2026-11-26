@@ -94,7 +94,22 @@ func TestDomainConfigDormantAndValidatesTargetScope(t *testing.T) {
 	}
 	t.Setenv("AUTOTABLE_DOMAIN_TARGETS", validTargets)
 	t.Setenv("AUTOTABLE_DOMAIN_MAX_UNVERIFIED_PROJECT", "0")
-	if _, err := configs.LoadProjectDomainConfig(); err == nil {
+	badPolicy, err := configs.LoadProjectDomainConfig()
+	if err == nil {
 		t.Fatal("zero abuse limit accepted")
+	}
+	if !badPolicy.WritePolicyInvalid || len(badPolicy.RuntimeCredentials) != 1 {
+		t.Fatal("invalid write policy discarded existing runtime routing bindings")
+	}
+	t.Setenv("AUTOTABLE_DOMAIN_MAX_UNVERIFIED_PROJECT", "5")
+	t.Setenv("AUTOTABLE_DOMAIN_RESERVATION_LIFETIME", "48h")
+	custom, err := configs.LoadProjectDomainConfig()
+	if err != nil || custom.Policy.ReservationLifetime != 48*time.Hour {
+		t.Fatalf("reservation policy is not configurable: %+v %v", custom.Policy, err)
+	}
+	t.Setenv("DOMAIN_TEST_PROVIDER_TOKEN", "")
+	readOnly, err := configs.LoadProjectDomainConfig()
+	if err != nil || len(readOnly.RuntimeCredentials) != 1 {
+		t.Fatalf("missing provider control-plane credential disabled existing runtime routing: %v", err)
 	}
 }

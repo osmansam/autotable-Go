@@ -6,6 +6,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/writeconcern"
 )
 
 type ProjectDomainRepository struct{ db *mongo.Database }
@@ -26,7 +27,7 @@ func (r *ProjectDomainRepository) EnsureIndexes(ctx context.Context) error {
 		"project_domain_requests":   {{Keys: bson.D{{Key: "tenantId", Value: 1}, {Key: "kind", Value: 1}, {Key: "at", Value: 1}, {Key: "projectId", Value: 1}}}, {Keys: bson.D{{Key: "at", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(7200)}},
 	}
 	for name, definitions := range indexes {
-		if _, err := r.db.Collection(name).Indexes().CreateMany(ctx, definitions); err != nil {
+		if _, err := r.db.Collection(name, options.Collection().SetWriteConcern(writeconcern.Majority())).Indexes().CreateMany(ctx, definitions); err != nil {
 			return err
 		}
 	}

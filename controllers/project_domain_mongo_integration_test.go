@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/osmansam/autotableGo/internal/testmongo"
@@ -99,5 +100,44 @@ func TestDomainManagementHTTPQueuedStateAndLivePermission(t *testing.T) {
 	status, _ = request("GET", "/domains", "")
 	if status != 200 {
 		t.Fatalf("developer cannot view domains: %d", status)
+	}
+	_, _ = f.DB.Collection("project_memberships").UpdateOne(f.Ctx, bson.M{"userId": user, "projectId": project}, bson.M{"$set": bson.M{"roles": bson.A{models.ProjectRoleAdmin}}})
+	config.WritePolicyInvalid = true
+	ConfigureProjectDomainService(services.NewProjectDomainService(repo, services.NewManagementAuthorizationService(repositories.NewManagementMembershipRepositoryWithDatabase(f.DB)), services.ConfiguredDomainAllowance{Policy: policy}, config))
+	status, _ = request("POST", "/domains", `{"hostname":"policy-invalid.example.com"}`)
+	if status != 503 {
+		t.Fatalf("invalid policy allowed a native write: %d", status)
+	}
+	status, _ = request("GET", "/domains", "")
+	if status != 200 {
+		t.Fatalf("invalid write policy broke existing domain reads: %d", status)
+	}
+}
+
+func TestDomainProjectLifecycleGenericCleanupKeepsNativeWork(t *testing.T) {
+	f := testmongo.New(t)
+	r := repositories.NewProjectDomainRepository(f.DB)
+	if err := r.EnsureIndexes(f.Ctx); err != nil {
+		t.Fatal(err)
+	}
+	scope := models.DomainScope{TenantID: primitive.NewObjectID(), ProjectID: primitive.NewObjectID()}
+	_, _ = f.DB.Collection("projects").InsertOne(f.Ctx, models.Project{ID: scope.ProjectID, TenantID: scope.TenantID, IsActive: true})
+	p := models.DefaultDomainPolicy()
+	d, err := r.Reserve(f.Ctx, models.DomainReservationInput{Scope: scope, Hostname: "cleanup.example.com", ActorID: primitive.NewObjectID(), TargetID: "shared", Now: time.Now(), Policy: p, Allowance: models.DomainAllowance{ProjectLimit: 10, TenantLimit: 100}, Challenge: models.DomainDNSRecord{Type: "TXT", Value: "proof"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := nativeProjectDomainLifecycle.Load()
+	ConfigureProjectDomainLifecycle(r)
+	t.Cleanup(func() { ConfigureProjectDomainLifecycle(previous) })
+	if _, err = deleteProjectDataFromDatabase(f.Ctx, f.DB, scope.TenantID, scope.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Get(f.Ctx, scope, d.ID)
+	if err != nil || got.Status != "removing" {
+		t.Fatalf("generic deletion erased native cleanup: %+v %v", got, err)
+	}
+	if n, err := f.DB.Collection("project_domain_jobs").CountDocuments(f.Ctx, bson.M{"domainId": d.ID, "kind": "remove", "status": "queued"}); err != nil || n != 1 {
+		t.Fatalf("cleanup work missing: %d %v", n, err)
 	}
 }

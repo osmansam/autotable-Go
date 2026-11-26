@@ -58,6 +58,7 @@ type ProjectDomain struct {
 	UpdatedAt            time.Time          `bson:"updatedAt" json:"updatedAt"`
 	LastCheckedAt        *time.Time         `bson:"lastCheckedAt,omitempty" json:"lastCheckedAt,omitempty"`
 	NextCheckAt          *time.Time         `bson:"nextCheckAt,omitempty" json:"nextCheckAt,omitempty"`
+	NextAttemptAt        *time.Time         `bson:"nextAttemptAt,omitempty" json:"nextAttemptAt,omitempty"`
 	VerifiedAt           *time.Time         `bson:"verifiedAt,omitempty" json:"verifiedAt,omitempty"`
 	AutoCheckDeadline    time.Time          `bson:"autoCheckDeadline" json:"autoCheckDeadline"`
 	AutoCheckCount       int                `bson:"autoCheckCount" json:"autoCheckCount"`
@@ -76,11 +77,12 @@ type DomainPolicy struct {
 	ReservationLifetime, VerifyCooldown                     time.Duration
 	InitialCheckInterval, MaxCheckInterval, AutoCheckWindow time.Duration
 	MaxAutoChecks, ProviderConcurrency                      int
+	MaxRemovalAttempts                                      int
 }
 
 func DefaultDomainPolicy() DomainPolicy {
 	return DomainPolicy{5, 20, 10, 100, 10, 30, 20, 60,
-		72 * time.Hour, time.Minute, 30 * time.Second, 30 * time.Minute, 72 * time.Hour, 160, 4}
+		72 * time.Hour, time.Minute, 30 * time.Second, 30 * time.Minute, 72 * time.Hour, 160, 4, 10}
 }
 
 // Configuration-only types must never be returned as management/runtime DTOs.
@@ -102,6 +104,7 @@ type DomainRuntimeCredential struct {
 }
 type ProjectDomainConfig struct {
 	Enabled            bool
+	WritePolicyInvalid bool
 	Policy             DomainPolicy
 	Targets            []DomainDeploymentTarget
 	RuntimeCredentials []DomainRuntimeCredential
@@ -111,15 +114,16 @@ type DomainRuntimePrincipal struct {
 	TargetID string
 }
 type DomainRouting struct {
-	TenantID        primitive.ObjectID `json:"tenantId"`
-	ProjectID       primitive.ObjectID `json:"projectId"`
-	TenantSlug      string             `json:"tenantSlug"`
-	ProjectSlug     string             `json:"projectSlug"`
-	TargetID        string             `json:"targetId"`
-	Hostname        string             `json:"hostname"`
-	PrimaryHostname string             `json:"primaryHostname,omitempty"`
-	ActiveHostnames []string           `json:"activeHostnames"`
-	Version         int64              `json:"version"`
+	TenantID          primitive.ObjectID `json:"tenantId"`
+	ProjectID         primitive.ObjectID `json:"projectId"`
+	TenantSlug        string             `json:"tenantSlug"`
+	ProjectSlug       string             `json:"projectSlug"`
+	TargetID          string             `json:"targetId"`
+	Hostname          string             `json:"hostname"`
+	PrimaryHostname   string             `json:"primaryHostname,omitempty"`
+	ActiveHostnames   []string           `json:"activeHostnames"`
+	PlatformHostnames []string           `json:"platformHostnames"`
+	Version           int64              `json:"version"`
 }
 type DomainPage struct {
 	Items            []ProjectDomain `json:"items"`

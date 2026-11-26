@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/osmansam/autotableGo/models"
 )
@@ -45,7 +46,7 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 	}
 	targets, tenants := map[string]models.DomainDeploymentTarget{}, map[string]bool{}
 	for _, target := range c.Targets {
-		if target.ID == "" || target.Provider != "vercel" || target.ProjectID == "" || target.TokenEnv == "" || os.Getenv(target.TokenEnv) == "" || len(target.TenantIDs) == 0 || len(target.BaseDomains) == 0 {
+		if target.ID == "" || target.Provider != "vercel" || target.ProjectID == "" || target.TokenEnv == "" || len(target.TenantIDs) == 0 || len(target.BaseDomains) == 0 {
 			return c, errors.New("invalid domain deployment target or missing provider credential")
 		}
 		if _, duplicate := targets[target.ID]; duplicate {
@@ -79,12 +80,18 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 		}
 		ids[credential.ID], secrets[secret] = true, true
 	}
+	invalidPolicy := func(err error) (models.ProjectDomainConfig, error) {
+		c.WritePolicyInvalid = true
+		c.Policy = models.DefaultDomainPolicy()
+		return c, err
+	}
 	for name, value := range map[string]*int{
 		"MAX_UNVERIFIED_PROJECT": &c.Policy.MaxUnverifiedProject, "MAX_UNVERIFIED_TENANT": &c.Policy.MaxUnverifiedTenant,
 		"MAX_DOMAINS_PROJECT": &c.Policy.MaxDomainsProject, "MAX_DOMAINS_TENANT": &c.Policy.MaxDomainsTenant,
 		"CREATE_PROJECT_HOUR": &c.Policy.CreateProjectHour, "CREATE_TENANT_HOUR": &c.Policy.CreateTenantHour,
 		"VERIFY_PROJECT_HOUR": &c.Policy.VerifyProjectHour, "VERIFY_TENANT_HOUR": &c.Policy.VerifyTenantHour,
 		"MAX_AUTO_CHECKS": &c.Policy.MaxAutoChecks, "PROVIDER_CONCURRENCY": &c.Policy.ProviderConcurrency,
+		"MAX_REMOVAL_ATTEMPTS": &c.Policy.MaxRemovalAttempts,
 	} {
 		raw := os.Getenv("AUTOTABLE_DOMAIN_" + name)
 		if raw == "" {
@@ -92,9 +99,26 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 		}
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
-			return c, fmt.Errorf("AUTOTABLE_DOMAIN_%s must be a positive integer", name)
+			return invalidPolicy(fmt.Errorf("AUTOTABLE_DOMAIN_%s must be a positive integer", name))
 		}
 		*value = n
+	}
+	for name, value := range map[string]*time.Duration{
+		"RESERVATION_LIFETIME": &c.Policy.ReservationLifetime, "VERIFY_COOLDOWN": &c.Policy.VerifyCooldown,
+		"INITIAL_CHECK_INTERVAL": &c.Policy.InitialCheckInterval, "MAX_CHECK_INTERVAL": &c.Policy.MaxCheckInterval, "AUTO_CHECK_WINDOW": &c.Policy.AutoCheckWindow,
+	} {
+		raw := os.Getenv("AUTOTABLE_DOMAIN_" + name)
+		if raw == "" {
+			continue
+		}
+		duration, err := time.ParseDuration(raw)
+		if err != nil || duration <= 0 {
+			return invalidPolicy(fmt.Errorf("AUTOTABLE_DOMAIN_%s must be a positive duration", name))
+		}
+		*value = duration
+	}
+	if c.Policy.ProviderConcurrency > 100 || c.Policy.InitialCheckInterval > c.Policy.MaxCheckInterval {
+		return invalidPolicy(errors.New("invalid provider concurrency or initial domain check interval"))
 	}
 	return c, nil
 }

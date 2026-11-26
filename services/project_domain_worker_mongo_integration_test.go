@@ -23,6 +23,7 @@ type domainWorkerProvider struct {
 	detachStarted chan struct{}
 	detachRelease chan struct{}
 	inspectError  error
+	detachError   error
 }
 
 func (p *domainWorkerProvider) state() models.ProviderDomainState {
@@ -185,9 +186,88 @@ func (p *domainWorkerProvider) Detach(ctx context.Context, _ models.DomainDeploy
 		}
 	}
 	p.mu.Lock()
+	if p.detachError != nil {
+		err := p.detachError
+		p.mu.Unlock()
+		return err
+	}
 	p.attached = false
 	p.mu.Unlock()
 	return nil
+}
+
+func TestDomainWorkerRemovalFailureIsVisibleAndRetryable(t *testing.T) {
+	f, r, s, d, p, _, w := domainWorkerFixture(t)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt.Add(time.Minute))
+	removeAt := d.CreatedAt.Add(2 * time.Minute)
+	_, err := r.BeginRemoval(f.Ctx, models.DomainMutationInput{Scope: s, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: removeAt, Policy: models.DefaultDomainPolicy()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.detachError = &DomainProviderError{Code: "provider_request_rejected", Permanent: true}
+	if _, err = w.ProcessNext(f.Ctx, "remove", removeAt); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := r.Get(f.Ctx, s, d.ID)
+	if err != nil || failed.Status != "removing" || failed.OperationState != "failed" || failed.LastErrorCode != "provider_request_rejected" {
+		t.Fatalf("provider cleanup failure was hidden or released: %+v %v", failed, err)
+	}
+	if n, err := f.DB.Collection("project_domain_jobs").CountDocuments(f.Ctx, bson.M{"domainId": d.ID, "kind": "remove", "status": "failed"}); err != nil || n != 1 {
+		t.Fatalf("permanent removal kept retrying silently: %d %v", n, err)
+	}
+	p.detachError = nil
+	_, err = r.BeginRemoval(f.Ctx, models.DomainMutationInput{Scope: s, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: removeAt.Add(time.Minute), Policy: models.DefaultDomainPolicy()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.ProcessNext(f.Ctx, "retry", removeAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Get(f.Ctx, s, d.ID); !errors.Is(err, repositories.ErrDomainNotFound) {
+		t.Fatalf("explicit removal retry did not settle cleanup: %v", err)
+	}
+}
+
+func TestDomainAutomaticActiveMappingSurvivesProviderInspectionFailure(t *testing.T) {
+	f, r, s, d, p, _, w := domainWorkerFixture(t)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt.Add(time.Minute))
+	p.inspectError = &DomainProviderError{Code: "certificate_visibility_unavailable", Permanent: true}
+	if _, err := r.QueueVerification(f.Ctx, models.DomainMutationInput{Scope: s, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: d.CreatedAt.Add(2 * time.Minute), Policy: w.config.Policy}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ProcessNext(f.Ctx, "manual", d.CreatedAt.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Get(f.Ctx, s, d.ID)
+	if err != nil || got.Status != "active" || got.TLS.Status != models.DomainReady || got.LastErrorCode != "certificate_visibility_unavailable" {
+		t.Fatalf("provider control-plane failure disabled an already verified website: %+v %v", got, err)
+	}
+}
+
+func TestDomainWorkerRemovalRetriesStopAtBudget(t *testing.T) {
+	f, r, s, d, p, _, w := domainWorkerFixture(t)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt.Add(time.Minute))
+	w.config.Policy.MaxRemovalAttempts = 3
+	_, err := r.BeginRemoval(f.Ctx, models.DomainMutationInput{Scope: s, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: d.CreatedAt.Add(2 * time.Minute), Policy: w.config.Policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.detachError = &DomainProviderError{Code: "provider_rate_limited", RetryAfter: time.Second}
+	for i := 0; i < 3; i++ {
+		if _, err = w.ProcessNext(f.Ctx, "retry", d.CreatedAt.Add(time.Duration(2+2*i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.Get(f.Ctx, s, d.ID)
+	if err != nil || got.OperationState != "failed" {
+		t.Fatalf("retry budget did not stop cleanup attempts: %+v %v", got, err)
+	}
+	if found, err := w.ProcessNext(f.Ctx, "after-budget", d.CreatedAt.Add(10*time.Minute)); err != nil || found {
+		t.Fatalf("automatic removal work continued after budget: found=%v err=%v", found, err)
+	}
 }
 
 type domainTXT struct{ values []string }

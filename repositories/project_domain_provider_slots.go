@@ -11,10 +11,11 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/writeconcern"
 )
 
 func (r *ProjectDomainRepository) ensureProviderGuard(ctx context.Context, target string) error {
-	_, err := r.db.Collection("project_domain_provider_guards").UpdateOne(ctx, bson.M{"_id": target}, bson.M{"$setOnInsert": bson.M{"revision": int64(0)}}, options.Update().SetUpsert(true))
+	_, err := r.db.Collection("project_domain_provider_guards", options.Collection().SetWriteConcern(writeconcern.Majority())).UpdateOne(ctx, bson.M{"_id": target}, bson.M{"$setOnInsert": bson.M{"revision": int64(0)}}, options.Update().SetUpsert(true))
 	if mongo.IsDuplicateKeyError(err) {
 		return nil
 	}

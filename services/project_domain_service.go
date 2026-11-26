@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/osmansam/autotableGo/models"
@@ -80,6 +81,9 @@ func (s *ProjectDomainService) Add(ctx context.Context, actor models.ManagementA
 	if err != nil {
 		return nil, err
 	}
+	if s.config.WritePolicyInvalid {
+		return nil, ErrDomainUnavailable
+	}
 	var reserved []string
 	for _, t := range s.config.Targets {
 		reserved = append(reserved, t.BaseDomains...)
@@ -91,6 +95,9 @@ func (s *ProjectDomainService) Add(ctx context.Context, actor models.ManagementA
 	deployment, err := s.targetFor(scope)
 	if err != nil {
 		return nil, err
+	}
+	if deployment.TokenEnv != "" && os.Getenv(deployment.TokenEnv) == "" {
+		return nil, ErrDomainUnavailable
 	}
 	if err = s.requireNativeAuthority(ctx, deployment.ID); err != nil {
 		return nil, err
@@ -143,6 +150,9 @@ func (s *ProjectDomainService) mutate(ctx context.Context, actor models.Manageme
 	if err != nil {
 		return nil, err
 	}
+	if s.config.WritePolicyInvalid && kind != "remove" {
+		return nil, ErrDomainUnavailable
+	}
 	domainID, err := primitive.ObjectIDFromHex(id)
 	if err != nil {
 		return nil, ErrDomainInvalid
@@ -150,6 +160,9 @@ func (s *ProjectDomainService) mutate(ctx context.Context, actor models.Manageme
 	deployment, err := s.targetFor(scope)
 	if err != nil {
 		return nil, err
+	}
+	if kind == "verify" && deployment.TokenEnv != "" && os.Getenv(deployment.TokenEnv) == "" {
+		return nil, ErrDomainUnavailable
 	}
 	if err = s.requireNativeAuthority(ctx, deployment.ID); err != nil {
 		return nil, err

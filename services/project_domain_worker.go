@@ -98,9 +98,18 @@ func (w *ProjectDomainWorker) ProcessNext(ctx context.Context, workerID string, 
 	if open > 0 {
 		return true, w.repo.QuarantineJob(ctx, *j, clock())
 	}
+	if w.config.WritePolicyInvalid && j.Kind != "remove" {
+		return true, w.repo.RetryJob(ctx, *j, clock().Add(time.Minute))
+	}
 	target, ok := w.target(*d)
 	if !ok {
+		if j.Kind == "remove" {
+			return true, w.removalFailure(ctx, *j, clock(), &DomainProviderError{Code: "deployment_target_unavailable", Permanent: true})
+		}
 		return true, w.finishCheck(ctx, *j, *d, models.ProviderDomainState{}, d.Ownership, clock(), &DomainProviderError{Code: "deployment_target_unavailable", Permanent: true})
+	}
+	if j.Kind == "remove" && j.Attempts > w.config.Policy.MaxRemovalAttempts {
+		return true, w.removalFailure(ctx, *j, clock(), &DomainProviderError{Code: "provider_retry_exhausted", Permanent: true})
 	}
 	if j.Kind != "remove" && !j.Manual && (d.AutoCheckCount >= w.config.Policy.MaxAutoChecks || !clock().Before(d.AutoCheckDeadline)) {
 		return true, w.finishCheck(ctx, *j, *d, models.ProviderDomainState{}, d.Ownership, clock(), nil)
@@ -257,7 +266,7 @@ func (w *ProjectDomainWorker) finishCheck(ctx context.Context, j models.DomainJo
 func (w *ProjectDomainWorker) remove(ctx context.Context, j models.DomainJob, d models.ProjectDomain, target models.DomainDeploymentTarget, now func() time.Time) error {
 	state, err := w.provider.Inspect(ctx, target, d.Hostname)
 	if err != nil && !state.Attached {
-		return w.repo.RetryJob(ctx, j, now().Add(domainRetryDelay(j.Attempts)))
+		return w.removalFailure(ctx, j, now(), err)
 	}
 	if state.Attached {
 		if d.AttachmentProvenance != "created" && d.AttachmentProvenance != "adopted" {
@@ -268,14 +277,29 @@ func (w *ProjectDomainWorker) remove(ctx context.Context, j models.DomainJob, d 
 			if errors.Is(err, repositories.ErrDomainQuarantined) || errors.Is(err, repositories.ErrDomainVersion) {
 				return err
 			}
-			return w.repo.RetryJob(ctx, j, now().Add(domainRetryDelay(j.Attempts)))
+			return w.removalFailure(ctx, j, now(), err)
 		}
 		state, err = w.provider.Inspect(ctx, target, d.Hostname)
 		if err != nil || state.Attached {
-			return w.repo.RetryJob(ctx, j, now().Add(domainRetryDelay(j.Attempts)))
+			return w.removalFailure(ctx, j, now(), &DomainProviderError{Code: "provider_removal_pending"})
 		}
 	}
 	return w.repo.ReleaseSettledClaim(ctx, j, now())
+}
+
+func (w *ProjectDomainWorker) removalFailure(ctx context.Context, j models.DomainJob, now time.Time, err error) error {
+	code := "provider_temporarily_unavailable"
+	terminal := j.Attempts >= w.config.Policy.MaxRemovalAttempts
+	due := now.Add(domainRetryDelay(j.Attempts))
+	var pe *DomainProviderError
+	if errors.As(err, &pe) {
+		code = pe.Code
+		terminal = terminal || pe.Permanent
+		if pe.RetryAfter > 0 && now.Add(pe.RetryAfter).After(due) {
+			due = now.Add(pe.RetryAfter)
+		}
+	}
+	return w.repo.RecordRemovalFailure(ctx, j, now, due, code, terminal)
 }
 func StartProjectDomainWorker(ctx context.Context, worker *ProjectDomainWorker, workerID string, interval time.Duration) {
 	if interval <= 0 {

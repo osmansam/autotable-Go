@@ -163,6 +163,25 @@ func (r *ProjectDomainRepository) mutate(ctx context.Context, in models.DomainMu
 			}
 		} else {
 			if d.Status == "removing" {
+				if d.OperationState == "failed" {
+					if err = r.requestWindow(sc, in.Scope, "remove_retry", in.Now, in.Policy.VerifyProjectHour, in.Policy.VerifyTenantHour); err != nil {
+						return err
+					}
+					d.OperationState = "queued"
+					d.LastErrorCode = ""
+					d.LastErrorMessage = ""
+					d.NextAttemptAt = &in.Now
+					d.UpdatedAt = in.Now
+					if _, err = r.db.Collection("project_domains").ReplaceOne(sc, bson.M{"_id": d.ID}, d); err != nil {
+						return err
+					}
+					if err = r.queueDomainJob(sc, *d, "remove", in.Now); err != nil {
+						return err
+					}
+					if err = r.domainAudit(sc, *d, in.ActorID, "remove_retry", in.Now); err != nil {
+						return err
+					}
+				}
 				result = d
 				return nil
 			}
@@ -173,6 +192,9 @@ func (r *ProjectDomainRepository) mutate(ctx context.Context, in models.DomainMu
 			d.OperationState = "queued"
 			d.UpdatedAt = in.Now
 			d.NextCheckAt = nil
+			d.NextAttemptAt = &in.Now
+			d.LastErrorCode = ""
+			d.LastErrorMessage = ""
 			if _, err = r.db.Collection("project_domains").ReplaceOne(sc, bson.M{"_id": d.ID}, d); err != nil {
 				return err
 			}

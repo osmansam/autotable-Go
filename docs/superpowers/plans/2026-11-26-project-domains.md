@@ -23,6 +23,7 @@
 - Every fresh claim needs a fresh `_autotable-verification.<hostname>` TXT challenge. Provider team verification is not AutoTable tenant ownership.
 - Expiry, a lease timeout, a provider 404 snapshot, or a retry limit never frees an ambiguous hostname. Keep quarantine until all older mutations are settled.
 - New immutable public assets make zero resolver calls. A custom-host page/data request makes at most one native routing lookup, including metadata/rendering; failures are request-memoized too.
+- Native published-data cache keys include stable tenant/project IDs; expected scope headers only narrow the URL-resolved target.
 - Live resolver timeout: one second, no automatic in-request retry. Unknown mapping is 404; an unavailable dependency is 503 with no-store, without stale/alternate-project fallback.
 - Benchmark: 200 projects, 50 requests/second for five minutes; proposed same-region added resolver p95 <= 50 ms / p99 <= 100 ms, no unexpected healthy-run errors. Report full page TTFB versus baseline too.
 - Keep rollout dormant by default. Tests use owned loopback services, provider fakes, and isolated databases, never application/production credentials or collections.
@@ -162,7 +163,7 @@ type DomainProvider interface {
 
 ### Task 6: Native runtime lookup and project lifecycle integration
 
-**Files:** Create `controllers/runtimeDomainController.go`, `routes/runtimeDomainRoutes.go`, `services/project_domain_routing.go`, and focused tests; modify `main.go`, `controllers/projectController.go`, `controllers/project_cleanup.go`, and project lifecycle/template tests. Add repository routing and deletion methods without restructuring unrelated project code.
+**Files:** Modify `utils/tenantContext.go` and add `utils/domain_scope_binding_test.go` for narrowing expected-ID headers. Create `controllers/runtimeDomainController.go`, `routes/runtimeDomainRoutes.go`, `services/project_domain_routing.go`, and focused tests; modify `main.go`, `controllers/projectController.go`, `controllers/project_cleanup.go`, and project lifecycle/template tests. Add repository routing and deletion methods without restructuring unrelated project code.
 
 **Interfaces:**
 - `ResolveDomainRouting(ctx context.Context, runtime models.DomainRuntimePrincipal, hostname string) (*models.DomainRouting, error)` and `ResolveProjectDomainRouting(ctx context.Context, runtime models.DomainRuntimePrincipal, projectSlug string) (*models.DomainRouting, error)`.
@@ -176,7 +177,7 @@ type DomainProvider interface {
 
 ### Task 7: Ozmishow live request gate and cached-data integration
 
-**Files:** Create `../ozmishow-nextjs/lib/native-domain-routing.ts`, `lib/domain-routing-context.ts`, and matching tests. Modify `middleware.ts`, `next.config.js`, `lib/project-domains.ts`, `lib/project-domain-sources.ts`, `lib/server-project.ts`, `lib/public-site-cache.ts`, `lib/prewarm-public-site.ts`, `app/sites-render/[siteHost]/[[...sitePath]]/page.tsx`, and affected auth/public API/canonical-host tests. Audit all current `resolveProjectAsync` call sites before retiring legacy helpers.
+**Files:** Create `../ozmishow-nextjs/lib/native-domain-routing.ts`, `lib/domain-routing-context.ts`, and matching tests. Modify `middleware.ts`, `next.config.js`, `lib/project-domains.ts`, `lib/project-domain-sources.ts`, `lib/server-project.ts`, `data/server-public-page.ts`, `data/server-published-page.ts`, `data/server-published-index.ts`, `lib/public-site-cache.ts`, `lib/prewarm-public-site.ts`, `app/sites-render/[siteHost]/[[...sitePath]]/page.tsx`, and affected auth/public API/canonical-host tests. Audit all current `resolveProjectAsync` call sites before retiring legacy helpers.
 
 **Interfaces:**
 - `NativeDomainRouting` mirrors the Go runtime DTO with exact current tenant/target identity.
@@ -188,6 +189,7 @@ type DomainProvider interface {
 - [ ] Write `tests/native-domain-routing.test.ts` and `tests/domain-routing-context.test.ts`: timeout -> unavailable without retry, result tenant mismatch rejected, failed promise reused, HMAC/host/target mismatch rejected, inbound forged headers stripped, and current metadata/rendering share one lookup.
 - [ ] Add `tests/domain-routing-middleware.test.ts`: immutable JS/CSS/font and canonical image requests make zero resolver calls while image-source checks still reject invalid input; customer HTML/RSC and tenant-sensitive data are gated; ACME path is not rewritten into customer pages; internal delivery host must match the authorized Host.
 - [ ] Run `npm test -- tests/native-domain-routing.test.ts tests/domain-routing-context.test.ts tests/domain-routing-middleware.test.ts` in Ozmishow; confirm FAIL, implement native client and request gate.
+- [ ] Include stable tenant/project IDs in every native published-data cache key, then pass trusted tenant/project IDs through `ProjectContext` and server-side backend fetches as `X-AutoTable-Expected-Tenant-ID` / `X-AutoTable-Expected-Project-ID`; assert a slug reuse race returns a mismatch rather than data from the new project. These headers never grant authentication or override a URL target.
 - [ ] Switch `sites-render` to a dynamic page shell; remove conflicting `dynamic='error'`/ISR shell exports. Keep project-keyed published data caching, metadata correctness, public renderer, localization/publication behavior, and immutable assets. Change prewarm/invalidation to use native routing snapshots and cached published data; remove collection enumeration and runtime dependencies on schemaName=domains after cutover configuration selects native mode.
 - [ ] Run focused tests, existing domain/canonical/public-delivery/publication tests, `npm run type-check`, and `npm run build`. Production-build cache/revocation proof remains mandatory in Task 10; unit PASS alone does not establish safe cutover. Commit in Ozmishow with `feat: gate website routing with native project domains`.
 
