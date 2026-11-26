@@ -42,7 +42,14 @@ func (r *ProjectDomainRepository) LeaseNext(ctx context.Context, workerID string
 func (r *ProjectDomainRepository) RecordDispatch(ctx context.Context, in models.DomainOperationInput) (*models.DomainOperation, error) {
 	var op *models.DomainOperation
 	scope := models.DomainScope{TenantID: in.Job.TenantID, ProjectID: in.Job.ProjectID}
-	err := r.withDomainTransaction(ctx, scope, func(sc mongo.SessionContext) error {
+	current, err := r.Get(ctx, scope, in.Job.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	if err = r.ensureProviderGuard(ctx, current.DeploymentTargetID); err != nil {
+		return nil, err
+	}
+	err = r.withDomainTransaction(ctx, scope, func(sc mongo.SessionContext) error {
 		d, err := r.Get(sc, scope, in.Job.DomainID)
 		if err != nil {
 			return err
@@ -67,7 +74,22 @@ func (r *ProjectDomainRepository) RecordDispatch(ctx context.Context, in models.
 		if n != 0 {
 			return ErrDomainQuarantined
 		}
+		if err = r.lockProviderGuard(sc, d.DeploymentTargetID); err != nil {
+			return err
+		}
+		limit := in.MaxConcurrent
+		if limit <= 0 {
+			limit = 4
+		}
+		n, err = r.db.Collection("project_domain_operations").CountDocuments(sc, bson.M{"targetId": d.DeploymentTargetID, "outcome": bson.M{"$in": bson.A{"dispatched", "ambiguous"}}})
+		if err != nil {
+			return err
+		}
+		if n >= int64(limit) {
+			return &DomainRateLimitError{RetryAfter: time.Second}
+		}
 		op = &models.DomainOperation{ID: primitive.NewObjectID(), DomainID: d.ID, JobID: in.Job.ID, LeaseID: in.Job.LeaseID, TenantID: d.TenantID, ProjectID: d.ProjectID, Version: d.Version, TargetID: d.DeploymentTargetID, Hostname: d.Hostname, Kind: in.Kind, Outcome: "dispatched", DispatchedAt: in.Now}
+		op.WorkerID = in.Job.WorkerID
 		if _, err = r.db.Collection("project_domain_operations").InsertOne(sc, op); err != nil {
 			return err
 		}

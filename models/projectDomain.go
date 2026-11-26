@@ -62,6 +62,7 @@ type ProjectDomain struct {
 	LastErrorCode        string             `bson:"lastErrorCode,omitempty" json:"lastErrorCode,omitempty"`
 	LastErrorMessage     string             `bson:"lastErrorMessage,omitempty" json:"error,omitempty"`
 	Imported             bool               `bson:"imported,omitempty" json:"-"`
+	LastManualCheckAt    *time.Time         `bson:"lastManualCheckAt,omitempty" json:"-"`
 }
 
 type DomainPolicy struct {
@@ -158,6 +159,7 @@ type DomainJob struct {
 	LeaseUntil time.Time          `bson:"leaseUntil,omitempty"`
 	Attempts   int                `bson:"attempts"`
 	Recovered  bool               `bson:"-"`
+	Manual     bool               `bson:"manual,omitempty"`
 }
 type DomainOperation struct {
 	ID             primitive.ObjectID `bson:"_id"`
@@ -173,9 +175,29 @@ type DomainOperation struct {
 	Outcome        string             `bson:"outcome"`
 	DispatchedAt   time.Time          `bson:"dispatchedAt"`
 	AcknowledgedAt *time.Time         `bson:"acknowledgedAt,omitempty"`
+	WorkerID       string             `bson:"workerId"`
 }
 type DomainOperationInput struct {
-	Job  DomainJob
-	Kind string
-	Now  time.Time
+	Job           DomainJob
+	Kind          string
+	Now           time.Time
+	MaxConcurrent int
+}
+
+type DomainCheckResult struct {
+	Job            DomainJob
+	State          ProviderDomainState
+	Ownership      DomainObservation
+	Now            time.Time
+	NextCheckAt    *time.Time
+	CountAutomatic bool
+	FailureCode    string
+	Permanent      bool
+	Policy         DomainPolicy
+}
+type DomainProviderSlot struct {
+	ID         string             `bson:"_id"`
+	DomainID   primitive.ObjectID `bson:"domainId"`
+	LeaseID    primitive.ObjectID `bson:"leaseId"`
+	LeaseUntil time.Time          `bson:"leaseUntil"`
 }

@@ -158,6 +158,9 @@ func (r *ProjectDomainRepository) mutate(ctx context.Context, in models.DomainMu
 			if err = r.queueDomainJob(sc, *d, "check", in.Now); err != nil {
 				return err
 			}
+			if _, err = r.db.Collection("project_domain_jobs").UpdateMany(sc, bson.M{"domainId": d.ID, "status": "queued", "version": d.Version}, bson.M{"$set": bson.M{"manual": true}}); err != nil {
+				return err
+			}
 		} else {
 			if d.Status == "removing" {
 				result = d
