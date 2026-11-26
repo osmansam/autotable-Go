@@ -1,0 +1,78 @@
+package repositories
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/osmansam/autotableGo/models"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+func (r *ProjectDomainRepository) queueDomainJob(ctx context.Context, d models.ProjectDomain, kind string, due time.Time) error {
+	_, err := r.db.Collection("project_domain_jobs").InsertOne(ctx, models.DomainJob{ID: primitive.NewObjectID(), DomainID: d.ID, TenantID: d.TenantID, ProjectID: d.ProjectID, Version: d.Version, Kind: kind, Status: "queued", DueAt: due})
+	return err
+}
+func (r *ProjectDomainRepository) LeaseNext(ctx context.Context, workerID string, now time.Time) (*models.DomainJob, error) {
+	if workerID == "" {
+		return nil, ErrDomainBusy
+	}
+	f := bson.M{"$or": bson.A{bson.M{"status": "queued", "dueAt": bson.M{"$lte": now}}, bson.M{"status": "leased", "leaseUntil": bson.M{"$lte": now}}}}
+	id := primitive.NewObjectID()
+	until := now.Add(30 * time.Second)
+	var prior models.DomainJob
+	err := r.db.Collection("project_domain_jobs").FindOneAndUpdate(ctx, f, bson.M{"$set": bson.M{"status": "leased", "workerId": workerID, "leaseId": id, "leaseUntil": until}, "$inc": bson.M{"attempts": 1}}, options.FindOneAndUpdate().SetSort(bson.D{{Key: "dueAt", Value: 1}})).Decode(&prior)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	prior.Recovered = prior.Status == "leased"
+	prior.Status = "leased"
+	prior.WorkerID = workerID
+	prior.LeaseID = id
+	prior.LeaseUntil = until
+	prior.Attempts++
+	return &prior, nil
+}
+func (r *ProjectDomainRepository) RecordDispatch(ctx context.Context, in models.DomainOperationInput) (*models.DomainOperation, error) {
+	var op *models.DomainOperation
+	scope := models.DomainScope{TenantID: in.Job.TenantID, ProjectID: in.Job.ProjectID}
+	err := r.withDomainTransaction(ctx, scope, func(sc mongo.SessionContext) error {
+		d, err := r.Get(sc, scope, in.Job.DomainID)
+		if err != nil {
+			return err
+		}
+		if d.Version != in.Job.Version {
+			return ErrDomainVersion
+		}
+		if d.OperationState == "quarantined" || d.OperationState == "reconciling" {
+			return ErrDomainQuarantined
+		}
+		n, err := r.db.Collection("project_domain_jobs").CountDocuments(sc, bson.M{"_id": in.Job.ID, "status": "leased", "leaseId": in.Job.LeaseID, "leaseUntil": bson.M{"$gt": in.Now}})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrDomainVersion
+		}
+		n, err = r.db.Collection("project_domain_operations").CountDocuments(sc, bson.M{"domainId": d.ID, "outcome": bson.M{"$in": bson.A{"dispatched", "ambiguous"}}})
+		if err != nil {
+			return err
+		}
+		if n != 0 {
+			return ErrDomainQuarantined
+		}
+		op = &models.DomainOperation{ID: primitive.NewObjectID(), DomainID: d.ID, JobID: in.Job.ID, LeaseID: in.Job.LeaseID, TenantID: d.TenantID, ProjectID: d.ProjectID, Version: d.Version, TargetID: d.DeploymentTargetID, Hostname: d.Hostname, Kind: in.Kind, Outcome: "dispatched", DispatchedAt: in.Now}
+		if _, err = r.db.Collection("project_domain_operations").InsertOne(sc, op); err != nil {
+			return err
+		}
+		_, err = r.db.Collection("project_domains").UpdateOne(sc, bson.M{"_id": d.ID, "version": d.Version}, bson.M{"$set": bson.M{"operationState": "in_flight"}})
+		return err
+	})
+	return op, err
+}

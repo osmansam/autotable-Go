@@ -125,3 +125,57 @@ type DomainPage struct {
 	Allowance        DomainAllowance `json:"allowance"`
 	PlatformHostname string          `json:"platformHostname,omitempty"`
 }
+
+type DomainReservationInput struct {
+	Scope     DomainScope
+	Hostname  string
+	ActorID   primitive.ObjectID
+	TargetID  string
+	Now       time.Time
+	Policy    DomainPolicy
+	Allowance DomainAllowance
+	Challenge DomainDNSRecord
+}
+type DomainMutationInput struct {
+	Scope           DomainScope
+	DomainID        primitive.ObjectID
+	ActorID         primitive.ObjectID
+	ExpectedVersion int64
+	Now             time.Time
+	Policy          DomainPolicy
+}
+type DomainJob struct {
+	ID         primitive.ObjectID `bson:"_id"`
+	DomainID   primitive.ObjectID `bson:"domainId"`
+	TenantID   primitive.ObjectID `bson:"tenantId"`
+	ProjectID  primitive.ObjectID `bson:"projectId"`
+	Version    int64              `bson:"version"`
+	Kind       string             `bson:"kind"`
+	Status     string             `bson:"status"`
+	DueAt      time.Time          `bson:"dueAt"`
+	WorkerID   string             `bson:"workerId,omitempty"`
+	LeaseID    primitive.ObjectID `bson:"leaseId,omitempty"`
+	LeaseUntil time.Time          `bson:"leaseUntil,omitempty"`
+	Attempts   int                `bson:"attempts"`
+	Recovered  bool               `bson:"-"`
+}
+type DomainOperation struct {
+	ID             primitive.ObjectID `bson:"_id"`
+	DomainID       primitive.ObjectID `bson:"domainId"`
+	JobID          primitive.ObjectID `bson:"jobId"`
+	LeaseID        primitive.ObjectID `bson:"leaseId"`
+	TenantID       primitive.ObjectID `bson:"tenantId"`
+	ProjectID      primitive.ObjectID `bson:"projectId"`
+	Version        int64              `bson:"version"`
+	TargetID       string             `bson:"targetId"`
+	Hostname       string             `bson:"hostname"`
+	Kind           string             `bson:"kind"`
+	Outcome        string             `bson:"outcome"`
+	DispatchedAt   time.Time          `bson:"dispatchedAt"`
+	AcknowledgedAt *time.Time         `bson:"acknowledgedAt,omitempty"`
+}
+type DomainOperationInput struct {
+	Job  DomainJob
+	Kind string
+	Now  time.Time
+}
