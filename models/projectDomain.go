@@ -1,0 +1,127 @@
+package models
+
+import (
+	"time"
+
+	"go.mongodb.org/mongo-driver/bson/primitive"
+)
+
+type DomainReadiness string
+
+const (
+	DomainUnknown DomainReadiness = "unknown"
+	DomainPending DomainReadiness = "pending"
+	DomainReady   DomainReadiness = "ready"
+	DomainError   DomainReadiness = "error"
+)
+
+type DomainScope struct{ TenantID, ProjectID primitive.ObjectID }
+type DomainAllowance struct{ ProjectLimit, TenantLimit int }
+type DomainDNSRecord struct {
+	Type  string `bson:"type" json:"type"`
+	Name  string `bson:"name" json:"name"`
+	Value string `bson:"value" json:"value"`
+}
+type DomainObservation struct {
+	Status    DomainReadiness `bson:"status" json:"status"`
+	CheckedAt time.Time       `bson:"checkedAt" json:"checkedAt"`
+	Source    string          `bson:"source" json:"source,omitempty"`
+	ErrorCode string          `bson:"errorCode,omitempty" json:"errorCode,omitempty"`
+}
+type ProviderDomainState struct {
+	Ownership, DNS, TLS, Routing DomainObservation
+	DNSRecords                   []DomainDNSRecord
+	Attached                     bool
+}
+type ProjectDomain struct {
+	ID                   primitive.ObjectID `bson:"_id" json:"id"`
+	TenantID             primitive.ObjectID `bson:"tenantId" json:"tenantId"`
+	ProjectID            primitive.ObjectID `bson:"projectId" json:"projectId"`
+	Hostname             string             `bson:"hostname" json:"hostname"`
+	DeploymentTargetID   string             `bson:"deploymentTargetId" json:"-"`
+	AttachmentProvenance string             `bson:"attachmentProvenance" json:"-"`
+	Status               string             `bson:"status" json:"status"`
+	OperationState       string             `bson:"operationState" json:"operationState"`
+	Version              int64              `bson:"version" json:"version"`
+	Ownership            DomainObservation  `bson:"ownershipStatus" json:"ownershipStatus"`
+	ProviderOwnership    DomainObservation  `bson:"providerOwnershipStatus" json:"providerOwnershipStatus"`
+	DNS                  DomainObservation  `bson:"dnsStatus" json:"dnsStatus"`
+	TLS                  DomainObservation  `bson:"tlsStatus" json:"tlsStatus"`
+	Routing              DomainObservation  `bson:"routingStatus" json:"routingStatus"`
+	Challenge            DomainDNSRecord    `bson:"challenge" json:"challenge"`
+	DNSRecords           []DomainDNSRecord  `bson:"dnsRecords" json:"dnsRecords"`
+	IsPrimary            bool               `bson:"-" json:"isPrimary"`
+	CreatedAt            time.Time          `bson:"createdAt" json:"createdAt"`
+	UpdatedAt            time.Time          `bson:"updatedAt" json:"updatedAt"`
+	LastCheckedAt        *time.Time         `bson:"lastCheckedAt,omitempty" json:"lastCheckedAt,omitempty"`
+	NextCheckAt          *time.Time         `bson:"nextCheckAt,omitempty" json:"nextCheckAt,omitempty"`
+	VerifiedAt           *time.Time         `bson:"verifiedAt,omitempty" json:"verifiedAt,omitempty"`
+	AutoCheckDeadline    time.Time          `bson:"autoCheckDeadline" json:"autoCheckDeadline"`
+	AutoCheckCount       int                `bson:"autoCheckCount" json:"autoCheckCount"`
+	ReservationExpiresAt time.Time          `bson:"reservationExpiresAt" json:"reservationExpiresAt"`
+	LastErrorCode        string             `bson:"lastErrorCode,omitempty" json:"lastErrorCode,omitempty"`
+	LastErrorMessage     string             `bson:"lastErrorMessage,omitempty" json:"error,omitempty"`
+	Imported             bool               `bson:"imported,omitempty" json:"-"`
+}
+
+type DomainPolicy struct {
+	MaxUnverifiedProject, MaxUnverifiedTenant               int
+	MaxDomainsProject, MaxDomainsTenant                     int
+	CreateProjectHour, CreateTenantHour                     int
+	VerifyProjectHour, VerifyTenantHour                     int
+	ReservationLifetime, VerifyCooldown                     time.Duration
+	InitialCheckInterval, MaxCheckInterval, AutoCheckWindow time.Duration
+	MaxAutoChecks, ProviderConcurrency                      int
+}
+
+func DefaultDomainPolicy() DomainPolicy {
+	return DomainPolicy{5, 20, 10, 100, 10, 30, 20, 60,
+		72 * time.Hour, time.Minute, 30 * time.Second, 30 * time.Minute, 72 * time.Hour, 160, 4}
+}
+
+// Configuration-only types must never be returned as management/runtime DTOs.
+type DomainDeploymentTarget struct {
+	ID          string               `json:"id"`
+	Provider    string               `json:"provider"`
+	ProjectID   string               `json:"projectId"`
+	TeamID      string               `json:"teamId,omitempty"`
+	TeamSlug    string               `json:"teamSlug,omitempty"`
+	TokenEnv    string               `json:"tokenEnv"`
+	TenantIDs   []primitive.ObjectID `json:"tenantIds"`
+	BaseDomains []string             `json:"baseDomains"`
+}
+type DomainRuntimeCredential struct {
+	ID       string             `json:"id"`
+	TargetID string             `json:"targetId"`
+	TenantID primitive.ObjectID `json:"tenantId"`
+	TokenEnv string             `json:"tokenEnv"`
+}
+type ProjectDomainConfig struct {
+	Enabled            bool
+	Policy             DomainPolicy
+	Targets            []DomainDeploymentTarget
+	RuntimeCredentials []DomainRuntimeCredential
+}
+type DomainRuntimePrincipal struct {
+	TenantID primitive.ObjectID
+	TargetID string
+}
+type DomainRouting struct {
+	TenantID        primitive.ObjectID `json:"tenantId"`
+	ProjectID       primitive.ObjectID `json:"projectId"`
+	TenantSlug      string             `json:"tenantSlug"`
+	ProjectSlug     string             `json:"projectSlug"`
+	TargetID        string             `json:"targetId"`
+	Hostname        string             `json:"hostname"`
+	PrimaryHostname string             `json:"primaryHostname,omitempty"`
+	ActiveHostnames []string           `json:"activeHostnames"`
+	Version         int64              `json:"version"`
+}
+type DomainPage struct {
+	Items            []ProjectDomain `json:"items"`
+	Total            int64           `json:"total"`
+	Page             int             `json:"page"`
+	Limit            int             `json:"limit"`
+	Allowance        DomainAllowance `json:"allowance"`
+	PlatformHostname string          `json:"platformHostname,omitempty"`
+}
