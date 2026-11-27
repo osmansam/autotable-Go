@@ -6,17 +6,22 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"strings"
 )
 
 // Settlement is not activation. A new generation schedules normal provider
 // reconciliation/cleanup only after every older operation is terminal.
 func (r *ProjectDomainRepository) ResumeQuarantinedDomain(ctx context.Context, in models.DomainMutationInput, targetID string) error {
+	if strings.TrimSpace(in.Operator) == "" || strings.TrimSpace(in.Reason) == "" || len(in.Operator) > 200 || len(in.Reason) > 2000 {
+		return ErrDomainBusy
+	}
 	return r.withDomainTransaction(ctx, in.Scope, func(sc mongo.SessionContext) error {
 		d, err := r.Get(sc, in.Scope, in.DomainID)
 		if err != nil {
 			return err
 		}
-		if d.DeploymentTargetID != targetID || d.Imported || (d.OperationState != "quarantined" && d.OperationState != "reconciling") {
+		settledFailedRemoval := d.Status == "removing" && d.OperationState == "failed"
+		if d.DeploymentTargetID != targetID || d.Imported || (!settledFailedRemoval && d.OperationState != "quarantined" && d.OperationState != "reconciling") {
 			return ErrDomainBusy
 		}
 		if _, err = r.LockDomainAuthority(sc, targetID, in.TargetBinding, "native"); err != nil {
@@ -52,7 +57,11 @@ func (r *ProjectDomainRepository) ResumeQuarantinedDomain(ctx context.Context, i
 		if _, err = r.db.Collection("project_domain_jobs").InsertOne(sc, models.DomainJob{ID: primitive.NewObjectID(), DomainID: d.ID, TenantID: d.TenantID, ProjectID: d.ProjectID, Version: d.Version, Kind: kind, Status: "queued", DueAt: in.Now, Manual: true}); err != nil {
 			return err
 		}
-		return r.domainAudit(sc, *d, primitive.NilObjectID, "operator_resume", in.Now)
+		if err = r.domainAudit(sc, *d, primitive.NilObjectID, "operator_resume", in.Now, in.Operator); err != nil {
+			return err
+		}
+		_, err = r.db.Collection("project_domain_operator_events").InsertOne(sc, bson.M{"_id": primitive.NewObjectID(), "targetId": targetID, "operator": in.Operator, "reason": in.Reason, "operation": "resume_domain_work", "at": in.Now, "details": bson.M{"domainId": d.ID, "tenantId": d.TenantID, "projectId": d.ProjectID, "version": d.Version}})
+		return err
 	})
 }
 func domainFilterWithID(scope models.DomainScope, id primitive.ObjectID) bson.M {

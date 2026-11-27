@@ -149,9 +149,72 @@ func TestDomainVercelSubdomainUsesPreferredCNAME(t *testing.T) {
 	}
 }
 
-func TestDomainVercelPendingVerificationKeepsAutomaticChecks(t *testing.T){
-	p:=NewVercelDomainProvider(&http.Client{Transport:domainRoundTrip(func(r *http.Request)(*http.Response,error){return domainHTTP(400,`{"error":{"code":"verification_failed","message":"TXT not propagated"}}`),nil})},func(string)(string,error){return "key",nil})
-	_,err:=p.Verify(context.Background(),domainTestTarget(),"example.com")
+func TestDomainVercelPendingVerificationKeepsAutomaticChecks(t *testing.T) {
+	p := NewVercelDomainProvider(&http.Client{Transport: domainRoundTrip(func(r *http.Request) (*http.Response, error) {
+		return domainHTTP(400, `{"error":{"code":"verification_failed","message":"TXT not propagated"}}`), nil
+	})}, func(string) (string, error) { return "key", nil })
+	_, err := p.Verify(context.Background(), domainTestTarget(), "example.com")
 	var pe *DomainProviderError
-	if !errors.As(err,&pe)||pe.Permanent||pe.Ambiguous||pe.Code!="provider_verification_pending"{t.Fatalf("pending provider verification stopped automatic checks: %v",err)}
+	if !errors.As(err, &pe) || pe.Permanent || pe.Ambiguous || pe.Code != "provider_verification_pending" {
+		t.Fatalf("pending provider verification stopped automatic checks: %v", err)
+	}
+}
+
+func TestDomainVercelRoutingRequiresProductionServingAssignment(t *testing.T) {
+	for _, field := range []string{"redirect", "gitBranch", "customEnvironmentId"} {
+		t.Run(field, func(t *testing.T) {
+			provider := NewVercelDomainProvider(&http.Client{Transport: domainRoundTrip(func(r *http.Request) (*http.Response, error) {
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/v9/"):
+					return domainHTTP(200, fmt.Sprintf(`{"name":"example.com","apexName":"example.com","projectId":"prj_test","verified":true,%q:"other-destination"}`, field)), nil
+				case strings.HasPrefix(r.URL.Path, "/v6/"):
+					return domainHTTP(200, `{"misconfigured":false,"configuredBy":"A"}`), nil
+				default:
+					return domainHTTP(200, fmt.Sprintf(`{"certs":[{"cns":["example.com"],"createdAt":%d,"expiresAt":%d}]}`, time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(time.Hour).UnixMilli())), nil
+				}
+			})}, func(string) (string, error) { return "fixture-key", nil })
+			state, err := provider.Inspect(context.Background(), domainTestTarget(), "example.com")
+			if state.Ownership.Status != models.DomainReady || state.Routing.Status == models.DomainReady || state.Routing.ErrorCode == "" {
+				t.Fatalf("verified %s was incorrectly production ready: %+v %v", field, state, err)
+			}
+		})
+	}
+}
+func TestDomainVercelConfirmedAbsenceHasFreshNegativeObservations(t *testing.T) {
+	provider := NewVercelDomainProvider(&http.Client{Transport: domainRoundTrip(func(*http.Request) (*http.Response, error) { return domainHTTP(404, `{}`), nil })}, func(string) (string, error) { return "fixture-key", nil })
+	state, err := provider.Inspect(context.Background(), domainTestTarget(), "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, observation := range []models.DomainObservation{state.Ownership, state.DNS, state.TLS, state.Routing} {
+		if observation.Status != models.DomainPending || observation.CheckedAt.IsZero() {
+			t.Fatalf("confirmed absence left old observations usable: %+v", state)
+		}
+	}
+}
+func TestDomainVercelUnavailableCertificateIsNotNegativeTLSEvidence(t *testing.T) {
+	provider := NewVercelDomainProvider(&http.Client{Transport: domainRoundTrip(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v9/"):
+			return domainHTTP(200, `{"name":"example.com","projectId":"prj_test","verified":true}`), nil
+		case strings.HasPrefix(r.URL.Path, "/v6/"):
+			return domainHTTP(200, `{"misconfigured":true,"configuredBy":"A"}`), nil
+		default:
+			return domainHTTP(503, `{}`), nil
+		}
+	})}, func(string) (string, error) { return "fixture-key", nil })
+	state, err := provider.Inspect(context.Background(), domainTestTarget(), "example.com")
+	if err == nil || state.DNS.Status != models.DomainPending || state.DNS.CheckedAt.IsZero() || state.TLS.Status != models.DomainUnknown || !state.TLS.CheckedAt.IsZero() {
+		t.Fatalf("unobserved TLS looked like a completed negative observation: %+v %v", state, err)
+	}
+}
+
+func TestDomainVercelWrongProjectObservationIsDefiniteRoutingFailure(t *testing.T) {
+	p := NewVercelDomainProvider(&http.Client{Transport: domainRoundTrip(func(*http.Request) (*http.Response, error) {
+		return domainHTTP(200, `{"name":"example.com","projectId":"prj_other","verified":true}`), nil
+	})}, func(string) (string, error) { return "fixture-key", nil })
+	state, err := p.Inspect(context.Background(), domainTestTarget(), "example.com")
+	if err == nil || state.Routing.Status != models.DomainError || state.Routing.CheckedAt.IsZero() {
+		t.Fatalf("known wrong project became unavailable evidence only: %+v %v", state, err)
+	}
 }

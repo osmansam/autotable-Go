@@ -4,6 +4,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -97,5 +98,37 @@ func TestDomainRuntimeResolvesEveryTrustedPlatformBase(t *testing.T) {
 	}
 	if _, err = router.ResolveDomainRouting(f.Ctx, p, "nested.project.secondary.example.com"); !errors.Is(err, repositories.ErrDomainNotFound) {
 		t.Fatalf("invalid platform label: %v", err)
+	}
+}
+
+func TestDomainRuntimeRetainsHostAndPrimaryBeyondFormerAliasTruncation(t *testing.T) {
+	f, r, scope, _, _, _, w := domainWorkerFixture(t)
+	ready := models.DomainObservation{Status: models.DomainReady, CheckedAt: time.Now(), Source: "fixture"}
+	rows := make([]interface{}, 1005)
+	var primary primitive.ObjectID
+	for i := range rows {
+		id := primitive.NewObjectID()
+		if i == len(rows)-1 {
+			primary = id
+		}
+		rows[i] = models.ProjectDomain{ID: id, TenantID: scope.TenantID, ProjectID: scope.ProjectID, Hostname: fmt.Sprintf("alias-%04d.example.test", i), DeploymentTargetID: "shared", Status: "active", OperationState: "idle", Ownership: ready, ProviderOwnership: ready, DNS: ready, TLS: ready, Routing: ready}
+	}
+	if _, err := f.DB.Collection("project_domains").InsertMany(f.Ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.DB.Collection("projects").UpdateOne(f.Ctx, bson.M{"_id": scope.ProjectID}, bson.M{"$set": bson.M{"primaryDomainId": primary}}); err != nil {
+		t.Fatal(err)
+	}
+	w.config.RuntimeCredentials = []models.DomainRuntimeCredential{{ID: "runtime", TenantID: scope.TenantID, TargetID: "shared", TokenEnv: "TEST_RUNTIME"}}
+	result, err := NewDomainRoutingService(r, w.config).ResolveDomainRouting(f.Ctx, models.DomainRuntimePrincipal{TenantID: scope.TenantID, TargetID: "shared"}, "alias-1003.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, host := range result.ActiveHostnames {
+		found = found || host == result.Hostname
+	}
+	if !found || len(result.ActiveHostnames) != 1005 || result.PrimaryHostname != "alias-1004.example.test" {
+		t.Fatalf("host or primary lost after1000aliases: count=%d found=%v primary=%q", len(result.ActiveHostnames), found, result.PrimaryHostname)
 	}
 }

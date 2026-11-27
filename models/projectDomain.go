@@ -6,6 +6,9 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
+// MaxProjectDomainAliases bounds native routing responses independently of billing.
+const MaxProjectDomainAliases = 10000
+
 type DomainReadiness string
 
 const (
@@ -153,6 +156,8 @@ type DomainReservationInput struct {
 	Challenge     DomainDNSRecord
 }
 type DomainMutationInput struct {
+	Operator        string
+	Reason          string
 	Scope           DomainScope
 	DomainID        primitive.ObjectID
 	ActorID         primitive.ObjectID
@@ -163,20 +168,21 @@ type DomainMutationInput struct {
 	RecoveryOnly    bool
 }
 type DomainJob struct {
-	ID         primitive.ObjectID `bson:"_id"`
-	DomainID   primitive.ObjectID `bson:"domainId"`
-	TenantID   primitive.ObjectID `bson:"tenantId"`
-	ProjectID  primitive.ObjectID `bson:"projectId"`
-	Version    int64              `bson:"version"`
-	Kind       string             `bson:"kind"`
-	Status     string             `bson:"status"`
-	DueAt      time.Time          `bson:"dueAt"`
-	WorkerID   string             `bson:"workerId,omitempty"`
-	LeaseID    primitive.ObjectID `bson:"leaseId,omitempty"`
-	LeaseUntil time.Time          `bson:"leaseUntil,omitempty"`
-	Attempts   int                `bson:"attempts"`
-	Recovered  bool               `bson:"-"`
-	Manual     bool               `bson:"manual,omitempty"`
+	ProviderAttempts int                `bson:"providerAttempts,omitempty"`
+	ID               primitive.ObjectID `bson:"_id"`
+	DomainID         primitive.ObjectID `bson:"domainId"`
+	TenantID         primitive.ObjectID `bson:"tenantId"`
+	ProjectID        primitive.ObjectID `bson:"projectId"`
+	Version          int64              `bson:"version"`
+	Kind             string             `bson:"kind"`
+	Status           string             `bson:"status"`
+	DueAt            time.Time          `bson:"dueAt"`
+	WorkerID         string             `bson:"workerId,omitempty"`
+	LeaseID          primitive.ObjectID `bson:"leaseId,omitempty"`
+	LeaseUntil       time.Time          `bson:"leaseUntil,omitempty"`
+	Attempts         int                `bson:"attempts"`
+	Recovered        bool               `bson:"-"`
+	Manual           bool               `bson:"manual,omitempty"`
 }
 type DomainOperation struct {
 	AuthorityGeneration int64              `bson:"authorityGeneration"`

@@ -126,6 +126,9 @@ func LoadProjectDomainPolicy() (models.DomainPolicy, error) {
 		}
 		*value = duration
 	}
+	if policy.MaxDomainsProject > models.MaxProjectDomainAliases {
+		return policy, errors.New("project domain allowance exceeds supported routing cardinality")
+	}
 	if policy.ProviderConcurrency > 100 || policy.InitialCheckInterval > policy.MaxCheckInterval {
 		return policy, errors.New("invalid provider concurrency or initial domain check interval")
 	}

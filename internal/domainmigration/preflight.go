@@ -400,13 +400,30 @@ func Preflight(ctx context.Context, db *mongo.Database, input MigrationInput) (M
 	} else if !errors.Is(e, mongo.ErrNoDocuments) {
 		return report, e
 	}
+	projectCounts := map[models.DomainScope]int64{}
+	ceilingReported := map[models.DomainScope]bool{}
 	for _, d := range domains {
+		scope := models.DomainScope{TenantID: d.TenantID, ProjectID: d.ProjectID}
+		if _, seen := projectCounts[scope]; !seen {
+			count, e := db.Collection("project_domains").CountDocuments(ctx, bson.M{"tenantId": scope.TenantID, "projectId": scope.ProjectID})
+			if e != nil {
+				return report, e
+			}
+			projectCounts[scope] = count
+		}
 		var held models.ProjectDomain
 		e := db.Collection("project_domains").FindOne(ctx, bson.M{"hostname": d.Hostname}).Decode(&held)
 		if e == nil && (!held.Imported || held.DeploymentTargetID != input.Target.ID || held.TenantID != d.TenantID || held.ProjectID != d.ProjectID || held.MigrationSourceID != d.SchemaID || held.MigrationRecordID != d.RecordID) {
 			report.Conflicts = append(report.Conflicts, "hostname is already reserved: "+d.Hostname)
 		} else if e != nil && !errors.Is(e, mongo.ErrNoDocuments) {
 			return report, e
+		}
+		if errors.Is(e, mongo.ErrNoDocuments) {
+			projectCounts[scope]++
+		}
+		if projectCounts[scope] > models.MaxProjectDomainAliases && !ceilingReported[scope] {
+			report.Conflicts = append(report.Conflicts, "project exceeds supported routing cardinality: "+scope.ProjectID.Hex())
+			ceilingReported[scope] = true
 		}
 		rows, e := r.LegacyAuthorities(ctx, models.DomainLegacyDispatch{TenantID: d.TenantID, ProjectID: d.ProjectID, SchemaID: d.SchemaID})
 		if e != nil {

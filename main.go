@@ -282,7 +282,8 @@ func corsFromConfig(cfg *configs.Config) fiber.Handler {
 		AllowOriginsFunc: func(origin string) bool {
 			return middlewares.IsTrustedOrigin(origin, cfg.CorsWhitelist)
 		},
-		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, Idempotency-Key, X-AutoTable-Client",
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, Idempotency-Key, X-AutoTable-Client, X-AutoTable-Expected-Tenant-ID, X-AutoTable-Expected-Project-ID",
+		ExposeHeaders:    "Retry-After",
 		AllowCredentials: true,
 	})
 }

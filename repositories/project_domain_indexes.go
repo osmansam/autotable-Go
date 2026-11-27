@@ -22,14 +22,15 @@ func (r *ProjectDomainRepository) EnsureIndexes(ctx context.Context) error {
 			{Keys: bson.D{{Key: "sources.schemaId", Value: 1}}},
 			{Keys: bson.D{{Key: "credentialIds", Value: 1}}},
 		},
-		"project_domain_legacy_operations": {{Keys: bson.D{{Key: "targetId", Value: 1}, {Key: "outcome", Value: 1}}}},
+		"project_domain_legacy_operations": {{Keys: bson.D{{Key: "targetId", Value: 1}, {Key: "outcome", Value: 1}}}, {Keys: bson.D{{Key: "targetId", Value: 1}, {Key: "outcome", Value: 1}, {Key: "_id", Value: 1}}}, {Keys: bson.D{{Key: "targetId", Value: 1}, {Key: "_id", Value: 1}}}},
 		"project_domains": {
 			{Keys: bson.D{{Key: "hostname", Value: 1}}, Options: options.Index().SetUnique(true)},
 			{Keys: bson.D{{Key: "tenantId", Value: 1}, {Key: "projectId", Value: 1}, {Key: "status", Value: 1}}},
 			{Keys: bson.D{{Key: "reservationExpiresAt", Value: 1}}},
+			{Keys: bson.D{{Key: "deploymentTargetId", Value: 1}, {Key: "hostname", Value: 1}, {Key: "_id", Value: 1}}},
 		},
 		"project_domain_jobs":       {{Keys: bson.D{{Key: "status", Value: 1}, {Key: "dueAt", Value: 1}, {Key: "leaseUntil", Value: 1}}}, {Keys: bson.D{{Key: "domainId", Value: 1}, {Key: "status", Value: 1}}}},
-		"project_domain_operations": {{Keys: bson.D{{Key: "domainId", Value: 1}, {Key: "outcome", Value: 1}}}, {Keys: bson.D{{Key: "jobId", Value: 1}, {Key: "leaseId", Value: 1}, {Key: "kind", Value: 1}}, Options: options.Index().SetUnique(true)}},
+		"project_domain_operations": {{Keys: bson.D{{Key: "targetId", Value: 1}, {Key: "outcome", Value: 1}, {Key: "_id", Value: 1}}}, {Keys: bson.D{{Key: "targetId", Value: 1}, {Key: "_id", Value: 1}}}, {Keys: bson.D{{Key: "domainId", Value: 1}, {Key: "outcome", Value: 1}}}, {Keys: bson.D{{Key: "jobId", Value: 1}, {Key: "leaseId", Value: 1}, {Key: "kind", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		"project_domain_requests":   {{Keys: bson.D{{Key: "tenantId", Value: 1}, {Key: "kind", Value: 1}, {Key: "at", Value: 1}, {Key: "projectId", Value: 1}}}, {Keys: bson.D{{Key: "at", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(7200)}},
 	}
 	for name, definitions := range indexes {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/osmansam/autotableGo/configs"
 	"github.com/osmansam/autotableGo/models"
 	"github.com/osmansam/autotableGo/repositories"
 	"github.com/osmansam/autotableGo/services"
@@ -27,11 +28,15 @@ func Stage(ctx context.Context, db *mongo.Database, report MigrationReport, iden
 	if report.Hash == "" || len(report.Conflicts) != 0 {
 		return fmt.Errorf("a conflict-free reviewed preflight report is required")
 	}
+	policy, err := configs.LoadProjectDomainPolicy()
+	if err != nil {
+		return err
+	}
 	current, err := Preflight(ctx, db, report.Input)
 	if err != nil {
 		return err
 	}
-	if len(current.Conflicts) != 0 || current.Hash != report.Hash {
+	if len(current.Conflicts) != 0 || current.Hash != report.Hash || digest(report) != digest(current) {
 		return fmt.Errorf("preflight changed; review a fresh report")
 	}
 	r := repositories.NewProjectDomainRepository(db)
@@ -39,11 +44,11 @@ func Stage(ctx context.Context, db *mongo.Database, report MigrationReport, iden
 		return err
 	}
 	return repositories.DomainAuthorityTransaction(ctx, db, func(sc mongo.SessionContext) error {
-		_, _, sourceHash, conflicts, _, e := readSources(sc, db, report.Input)
+		_, sourceRows, sourceHash, conflicts, _, e := readSources(sc, db, current.Input)
 		if e != nil {
 			return e
 		}
-		if sourceHash != report.SourceHash || len(conflicts) != 0 {
+		if sourceHash != current.SourceHash || len(conflicts) != 0 || digest(sourceRows) != digest(current.Domains) {
 			return fmt.Errorf("source changed while staging")
 		}
 		a, e := r.Authority(sc, report.Input.Target.ID)
@@ -105,7 +110,23 @@ func Stage(ctx context.Context, db *mongo.Database, report MigrationReport, iden
 		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
 		obs := models.DomainObservation{Status: models.DomainPending}
-		for _, source := range report.Domains {
+		projectCounts := map[models.DomainScope]int64{}
+		for _, source := range sourceRows {
+			scope := models.DomainScope{TenantID: source.TenantID, ProjectID: source.ProjectID}
+			if _, seen := projectCounts[scope]; !seen {
+				guarded, e := db.Collection("projects").UpdateOne(sc, bson.M{"_id": scope.ProjectID, "tenantId": scope.TenantID, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}}, bson.M{"$inc": bson.M{"domainVersion": 1}})
+				if e != nil {
+					return e
+				}
+				if guarded.MatchedCount != 1 {
+					return repositories.ErrDomainNotFound
+				}
+				count, e := db.Collection("project_domains").CountDocuments(sc, bson.M{"tenantId": scope.TenantID, "projectId": scope.ProjectID})
+				if e != nil {
+					return e
+				}
+				projectCounts[scope] = count
+			}
 			var d models.ProjectDomain
 			e = db.Collection("project_domains").FindOne(sc, bson.M{"hostname": source.Hostname}).Decode(&d)
 			if e == nil {
@@ -117,17 +138,20 @@ func Stage(ctx context.Context, db *mongo.Database, report MigrationReport, iden
 			if !errors.Is(e, mongo.ErrNoDocuments) {
 				return e
 			}
+			if projectCounts[scope] >= models.MaxProjectDomainAliases {
+				return repositories.ErrDomainQuota
+			}
 			id := primitive.NewObjectID()
-			scope := models.DomainScope{TenantID: source.TenantID, ProjectID: source.ProjectID}
 			challenge, e := services.NewDomainChallenge(scope, id, 1)
 			if e != nil {
 				return e
 			}
 			challenge.Name = "_autotable-verification." + source.Hostname
-			d = models.ProjectDomain{ID: id, TenantID: scope.TenantID, ProjectID: scope.ProjectID, Hostname: source.Hostname, DeploymentTargetID: a.ID, Status: "pending", OperationState: "idle", Version: 1, Ownership: obs, ProviderOwnership: obs, DNS: obs, TLS: obs, Routing: obs, Challenge: challenge, DNSRecords: []models.DomainDNSRecord{}, CreatedAt: now, UpdatedAt: now, AutoCheckDeadline: now.Add(72 * time.Hour), ReservationExpiresAt: now.Add(72 * time.Hour), Imported: true, MigrationSourceID: source.SchemaID, MigrationRecordID: source.RecordID, MigrationPrimary: source.IsPrimary}
+			d = models.ProjectDomain{ID: id, TenantID: scope.TenantID, ProjectID: scope.ProjectID, Hostname: source.Hostname, DeploymentTargetID: a.ID, Status: "pending", OperationState: "idle", Version: 1, Ownership: obs, ProviderOwnership: obs, DNS: obs, TLS: obs, Routing: obs, Challenge: challenge, DNSRecords: []models.DomainDNSRecord{}, CreatedAt: now, UpdatedAt: now, AutoCheckDeadline: now.Add(policy.AutoCheckWindow), ReservationExpiresAt: now.Add(policy.ReservationLifetime), Imported: true, MigrationSourceID: source.SchemaID, MigrationRecordID: source.RecordID, MigrationPrimary: source.IsPrimary}
 			if _, e = db.Collection("project_domains").InsertOne(sc, d); e != nil {
 				return e
 			}
+			projectCounts[scope]++
 		}
 		return audit(sc, db, a.ID, operator, reason, "stage", bson.M{"reportHash": report.Hash, "sourceHash": report.SourceHash})
 	})
@@ -204,20 +228,16 @@ func Fence(ctx context.Context, db *mongo.Database, targetID string, evidence Re
 			}
 		}
 
-		cur, e := db.Collection("dynamic_outbox").Find(sc, bson.M{"operation": bson.M{"$in": bson.A{models.DynamicOutboxOperationWorkflowStep, models.DynamicOutboxOperationCronWorkflow}}, "$or": bson.A{bson.M{"status": bson.M{"$nin": bson.A{"done", "domain_fenced"}}}, bson.M{"status": "done", "attempts": bson.M{"$gt": 0}}}}, options.Find().SetLimit(10001))
+		cur, e := db.Collection("dynamic_outbox").Find(sc, bson.M{"operation": bson.M{"$in": bson.A{models.DynamicOutboxOperationWorkflowStep, models.DynamicOutboxOperationCronWorkflow}}, "$or": bson.A{bson.M{"status": bson.M{"$nin": bson.A{"done", "domain_fenced"}}}, bson.M{"status": "done", "attempts": bson.M{"$gt": 0}}}}, options.Find().SetBatchSize(500))
 		if e != nil {
 			return e
 		}
-		var jobs []models.DynamicOutboxEvent
-		e = cur.All(sc, &jobs)
-		_ = cur.Close(sc)
-		if e != nil {
-			return e
-		}
-		if len(jobs) > 10000 {
-			return fmt.Errorf("legacy job inventory exceeds observation limit")
-		}
-		for _, job := range jobs {
+		defer cur.Close(sc)
+		for cur.Next(sc) {
+			var job models.DynamicOutboxEvent
+			if e = cur.Decode(&job); e != nil {
+				return e
+			}
 			if !legacyOutboxBelongsToAuthority(job, current) {
 				continue
 			}
@@ -233,6 +253,9 @@ func Fence(ctx context.Context, db *mongo.Database, targetID string, evidence Re
 			if _, e = db.Collection("dynamic_outbox").UpdateOne(sc, bson.M{"_id": job.ID}, bson.M{"$set": bson.M{"status": "domain_fenced", "lastError": "Legacy domain authority retired", "updatedAt": primitive.NewDateTimeFromTime(now)}, "$unset": bson.M{"expireAt": ""}}); e != nil {
 				return e
 			}
+		}
+		if e = cur.Err(); e != nil {
+			return e
 		}
 
 		if _, e = db.Collection("project_domain_authorities").UpdateOne(sc, bson.M{"_id": targetID}, bson.M{"$set": bson.M{"mode": "fenced", "fencedAt": now, "credentialsRetired": true, "providerRevocationReference": evidence.ProviderRevocationReference, "deploymentDrainReference": evidence.DeploymentDrainReference, "finalGeneration": 0, "finalReconciledAt": nil}}); e != nil {

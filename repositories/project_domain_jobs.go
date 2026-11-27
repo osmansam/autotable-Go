@@ -73,6 +73,21 @@ func (r *ProjectDomainRepository) RecordDispatch(ctx context.Context, in models.
 		} else if n != 0 {
 			return ErrDomainQuarantined
 		}
+		// Non-destructive provider work requires a live destination at the
+		// durable admission boundary. Writes serialize this with scope changes;
+		// detach deliberately remains available from retained deletion evidence.
+		if in.Kind != "detach" {
+			if err = r.guardProject(sc, scope, true); err != nil {
+				return err
+			}
+			tenant, e := r.db.Collection("tenants").UpdateOne(sc, bson.M{"_id": scope.TenantID, "isActive": true}, bson.M{"$inc": bson.M{"domainMutationVersion": 1}})
+			if e != nil {
+				return e
+			}
+			if tenant.MatchedCount != 1 {
+				return ErrDomainNotFound
+			}
+		}
 		if d.OperationState == "quarantined" || d.OperationState == "reconciling" {
 			return ErrDomainQuarantined
 		}
@@ -116,4 +131,20 @@ func (r *ProjectDomainRepository) RecordDispatch(ctx context.Context, in models.
 		return err
 	})
 	return op, err
+}
+
+// Slot contention and lease recovery are not provider attempts. Consume the
+// bounded removal budget only immediately before starting provider work.
+func (r *ProjectDomainRepository) BeginRemovalProviderAttempt(ctx context.Context, j models.DomainJob, now time.Time, limit int) (models.DomainJob, error) {
+	f := jobLeaseFilter(j)
+	f["kind"] = "remove"
+	f["version"] = j.Version
+	f["leaseUntil"] = bson.M{"$gt": now}
+	f["$or"] = bson.A{bson.M{"providerAttempts": bson.M{"$lt": limit}}, bson.M{"providerAttempts": bson.M{"$exists": false}}}
+	var current models.DomainJob
+	err := r.db.Collection("project_domain_jobs").FindOneAndUpdate(ctx, f, bson.M{"$inc": bson.M{"providerAttempts": 1}}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&current)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return current, ErrDomainVersion
+	}
+	return current, err
 }

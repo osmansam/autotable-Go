@@ -117,7 +117,7 @@ func (w *ProjectDomainWorker) ProcessNext(ctx context.Context, workerID string, 
 	if err = w.repo.CheckDomainTarget(ctx, target, "native"); err != nil {
 		return true, w.repo.RetryJob(ctx, *j, clock().Add(time.Minute))
 	}
-	if j.Kind == "remove" && j.Attempts > w.config.Policy.MaxRemovalAttempts {
+	if j.Kind == "remove" && j.ProviderAttempts >= w.config.Policy.MaxRemovalAttempts {
 		return true, w.removalFailure(ctx, *j, clock(), &DomainProviderError{Code: "provider_retry_exhausted", Permanent: true})
 	}
 	if j.Kind != "remove" && !j.Manual && (d.AutoCheckCount >= w.config.Policy.MaxAutoChecks || !clock().Before(d.AutoCheckDeadline)) {
@@ -294,6 +294,11 @@ func (w *ProjectDomainWorker) finishCheck(ctx context.Context, j models.DomainJo
 	return nil
 }
 func (w *ProjectDomainWorker) remove(ctx context.Context, j models.DomainJob, d models.ProjectDomain, target models.DomainDeploymentTarget, now func() time.Time) error {
+	current, err := w.repo.BeginRemovalProviderAttempt(ctx, j, now(), w.config.Policy.MaxRemovalAttempts)
+	if err != nil {
+		return err
+	}
+	j = current
 	state, err := w.provider.Inspect(ctx, target, d.Hostname)
 	if err != nil && !state.Attached {
 		return w.removalFailure(ctx, j, now(), err)
@@ -319,8 +324,8 @@ func (w *ProjectDomainWorker) remove(ctx context.Context, j models.DomainJob, d 
 
 func (w *ProjectDomainWorker) removalFailure(ctx context.Context, j models.DomainJob, now time.Time, err error) error {
 	code := "provider_temporarily_unavailable"
-	terminal := j.Attempts >= w.config.Policy.MaxRemovalAttempts
-	due := now.Add(domainRetryDelay(j.Attempts))
+	terminal := j.ProviderAttempts >= w.config.Policy.MaxRemovalAttempts
+	due := now.Add(domainRetryDelay(j.ProviderAttempts))
 	var pe *DomainProviderError
 	if errors.As(err, &pe) {
 		code = pe.Code
@@ -330,6 +335,17 @@ func (w *ProjectDomainWorker) removalFailure(ctx context.Context, j models.Domai
 		}
 	}
 	return w.repo.RecordRemovalFailure(ctx, j, now, due, code, terminal)
+}
+
+// Start each leased job with the current clock, independent of earlier jobs'
+// provider latency. The ticker controls wakeups, never persisted deadlines.
+func processProjectDomainBatch(ctx context.Context, workerID string, process func(context.Context, string, time.Time) (bool, error), now func() time.Time) {
+	for i := 0; i < 20 && ctx.Err() == nil; i++ {
+		found, err := process(ctx, workerID, now().UTC())
+		if err != nil || !found {
+			return
+		}
+	}
 }
 func StartProjectDomainWorker(ctx context.Context, worker *ProjectDomainWorker, workerID string, interval time.Duration) {
 	if interval <= 0 {
@@ -341,13 +357,8 @@ func StartProjectDomainWorker(ctx context.Context, worker *ProjectDomainWorker, 
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-tick.C:
-			for i := 0; i < 20; i++ {
-				found, err := worker.ProcessNext(ctx, fmt.Sprintf("%s-domains", workerID), now)
-				if err != nil || !found {
-					break
-				}
-			}
+		case <-tick.C:
+			processProjectDomainBatch(ctx, fmt.Sprintf("%s-domains", workerID), worker.ProcessNext, time.Now)
 		}
 	}
 }

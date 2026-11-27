@@ -91,11 +91,14 @@ func (p *vercelDomainProvider) call(ctx context.Context, target models.DomainDep
 }
 
 type vercelDomain struct {
-	Name         string                                 `json:"name"`
-	ApexName     string                                 `json:"apexName"`
-	ProjectID    string                                 `json:"projectId"`
-	Verified     *bool                                  `json:"verified"`
-	Verification []struct{ Type, Domain, Value string } `json:"verification"`
+	Redirect            *string                                `json:"redirect"`
+	GitBranch           *string                                `json:"gitBranch"`
+	CustomEnvironmentID *string                                `json:"customEnvironmentId"`
+	Name                string                                 `json:"name"`
+	ApexName            string                                 `json:"apexName"`
+	ProjectID           string                                 `json:"projectId"`
+	Verified            *bool                                  `json:"verified"`
+	Verification        []struct{ Type, Domain, Value string } `json:"verification"`
 }
 
 func domainProviderObservation(ready bool, source string) models.DomainObservation {
@@ -107,14 +110,27 @@ func domainProviderObservation(ready bool, source string) models.DomainObservati
 }
 func stateFromVercelDomain(d vercelDomain, target models.DomainDeploymentTarget, hostname string) (models.ProviderDomainState, error) {
 	s := models.ProviderDomainState{DNSRecords: []models.DomainDNSRecord{}}
-	if d.Name != hostname || d.ProjectID != target.ProjectID || d.Verified == nil {
+	if d.Name != hostname || d.ProjectID != target.ProjectID {
+		s.Routing = domainProviderObservation(false, "vercel.project-domain")
+		s.Routing.Status = models.DomainError
+		s.Routing.ErrorCode = "provider_attachment_mismatch"
+		return s, &DomainProviderError{Code: "provider_attachment_mismatch", Permanent: true}
+	}
+	if d.Verified == nil {
 		return s, &DomainProviderError{Code: "provider_attachment_mismatch", Permanent: true}
 	}
 	s.Attached = true
 	s.Ownership = domainProviderObservation(*d.Verified, "vercel.project-domain")
-	s.Routing = domainProviderObservation(*d.Verified, "vercel.project-domain")
-	s.DNS = domainProviderObservation(false, "vercel.domain-config")
-	s.TLS = domainProviderObservation(false, "vercel.certificates")
+	s.Routing = domainProviderObservation(*d.Verified, "vercel.production-assignment")
+	for _, override := range []*string{d.Redirect, d.GitBranch, d.CustomEnvironmentID} {
+		if override != nil && strings.TrimSpace(*override) != "" {
+			s.Routing.Status = models.DomainError
+			s.Routing.ErrorCode = "provider_serving_assignment_mismatch"
+		}
+	}
+	// No observation exists until its own authenticated read completes.
+	s.DNS = models.DomainObservation{Status: models.DomainUnknown, Source: "vercel.domain-config"}
+	s.TLS = models.DomainObservation{Status: models.DomainUnknown, Source: "vercel.certificates"}
 	for _, challenge := range d.Verification {
 		if challenge.Type == "TXT" && challenge.Domain != "" && challenge.Value != "" {
 			s.DNSRecords = append(s.DNSRecords, models.DomainDNSRecord{Type: "TXT", Name: challenge.Domain, Value: challenge.Value})
@@ -190,7 +206,8 @@ func (p *vercelDomainProvider) Inspect(ctx context.Context, t models.DomainDeplo
 	var d vercelDomain
 	status, err := p.call(ctx, t, "GET", p.projectPath(t, host), nil, nil, &d)
 	if status == 404 {
-		return models.ProviderDomainState{DNSRecords: []models.DomainDNSRecord{}}, nil
+		absent := domainProviderObservation(false, "vercel.project-domain.absent")
+		return models.ProviderDomainState{Ownership: absent, DNS: absent, TLS: absent, Routing: absent, DNSRecords: []models.DomainDNSRecord{}}, nil
 	}
 	if err != nil {
 		return models.ProviderDomainState{}, err
@@ -198,6 +215,9 @@ func (p *vercelDomainProvider) Inspect(ctx context.Context, t models.DomainDeplo
 	s, err := stateFromVercelDomain(d, t, host)
 	if err != nil {
 		return s, err
+	}
+	if s.Routing.Status == models.DomainError {
+		return s, &DomainProviderError{Code: s.Routing.ErrorCode, Permanent: true}
 	}
 	var config struct {
 		Misconfigured    *bool   `json:"misconfigured"`
@@ -214,6 +234,9 @@ func (p *vercelDomainProvider) Inspect(ctx context.Context, t models.DomainDeplo
 	_, err = p.call(ctx, t, "GET", "/v6/domains/"+url.PathEscape(host)+"/config", url.Values{"projectIdOrName": []string{t.ProjectID}}, nil, &config)
 	if err != nil {
 		return s, err
+	}
+	if config.Misconfigured == nil {
+		return s, &DomainProviderError{Code: "dns_observation_incomplete", Permanent: true}
 	}
 	s.DNS = domainProviderObservation(config.Misconfigured != nil && !*config.Misconfigured && config.ConfiguredBy != nil, "vercel.domain-config")
 	if host == d.ApexName {
@@ -265,5 +288,6 @@ func (p *vercelDomainProvider) Inspect(ctx context.Context, t models.DomainDeplo
 	if next != "" && next != "null" {
 		return s, &DomainProviderError{Code: "certificate_observation_incomplete", Permanent: true}
 	}
+	s.TLS = domainProviderObservation(false, "vercel.certificates")
 	return s, nil
 }

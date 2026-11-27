@@ -24,6 +24,11 @@ func freshOwnership(ctx context.Context, dns services.DomainTXTResolver, d model
 	lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	values, err := dns.LookupTXT(lookup, d.Challenge.Name)
+	obs.CheckedAt = time.Now().UTC()
+	if d.Ownership.Status != models.DomainReady && !obs.CheckedAt.Before(d.ReservationExpiresAt) {
+		obs.ErrorCode = "migration_challenge_expired"
+		return obs
+	}
 	if err == nil {
 		for _, value := range values {
 			if value == d.Challenge.Value && value != "" {
@@ -199,6 +204,7 @@ func Reconcile(ctx context.Context, db *mongo.Database, target models.DomainDepl
 				return err
 			}
 		}
+		now = time.Now().UTC().Truncate(time.Millisecond)
 		err = repositories.DomainAuthorityTransaction(ctx, db, func(sc mongo.SessionContext) error {
 			current, e := r.LockDomainAuthority(sc, a.ID, a.BindingHash, a.Mode)
 			if e != nil {

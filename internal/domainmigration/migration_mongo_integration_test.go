@@ -5,6 +5,7 @@ package domainmigration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/osmansam/autotableGo/internal/testmongo"
 	"github.com/osmansam/autotableGo/models"
 	"github.com/osmansam/autotableGo/repositories"
@@ -16,10 +17,11 @@ import (
 )
 
 type providerFixture struct {
-	attached bool
-	attaches int
-	detaches int
-	tls      bool
+	detachError error
+	attached    bool
+	attaches    int
+	detaches    int
+	tls         bool
 }
 
 func (p *providerFixture) Inspect(context.Context, models.DomainDeploymentTarget, string) (models.ProviderDomainState, error) {
@@ -40,6 +42,9 @@ func (p *providerFixture) Verify(ctx context.Context, target models.DomainDeploy
 }
 func (p *providerFixture) Detach(context.Context, models.DomainDeploymentTarget, string) error {
 	p.detaches++
+	if p.detachError != nil {
+		return p.detachError
+	}
 	p.attached = false
 	return nil
 }
@@ -239,5 +244,75 @@ func TestDomainMigrationOutstandingLegacyMutationBlocksCutoverAndRepair(t *testi
 	}
 	if err = Cutover(f.Ctx, f.DB, in.Target.ID); err == nil {
 		t.Fatal("unsettled mutation allowed cutover")
+	}
+}
+
+func TestDomainMigrationStageUsesConfiguredReservationPolicy(t *testing.T) {
+	t.Setenv("AUTOTABLE_DOMAIN_RESERVATION_LIFETIME", "2h")
+	t.Setenv("AUTOTABLE_DOMAIN_AUTO_CHECK_WINDOW", "90m")
+	f, in, _ := migrationFixture(t)
+	d := stageFixture(t, f, in)
+	if d.ReservationExpiresAt.Sub(d.CreatedAt) != 2*time.Hour || d.AutoCheckDeadline.Sub(d.CreatedAt) != 90*time.Minute {
+		t.Fatalf("staging ignored configured policy: reservation=%v auto=%v", d.ReservationExpiresAt.Sub(d.CreatedAt), d.AutoCheckDeadline.Sub(d.CreatedAt))
+	}
+}
+func TestDomainMigrationStageRejectsAlteredReviewedRows(t *testing.T) {
+	for _, change := range []string{"hostname", "extra", "omitted", "scope", "primary"} {
+		t.Run(change, func(t *testing.T) {
+			f, in, _ := migrationFixture(t)
+			report, err := Preflight(f.Ctx, f.DB, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "hostname":
+				report.Domains[0].Hostname = "invented.example.test"
+			case "extra":
+				extra := report.Domains[0]
+				extra.Hostname = "extra.example.test"
+				extra.RecordID = primitive.NewObjectID()
+				report.Domains = append(report.Domains, extra)
+			case "omitted":
+				report.Domains = nil
+			case "scope":
+				report.Domains[0].ProjectID = primitive.NewObjectID()
+			case "primary":
+				report.Domains[0].IsPrimary = false
+			}
+			if err = Stage(f.Ctx, f.DB, report); err == nil {
+				t.Fatal("altered report accepted with original copied hash")
+			}
+			for _, collection := range []string{"project_domains", "project_domain_authorities", "project_domain_legacy_sources"} {
+				if count, e := f.DB.Collection(collection).CountDocuments(f.Ctx, bson.M{}); e != nil || count != 0 {
+					t.Fatalf("altered report wrote %s: %d %v", collection, count, e)
+				}
+			}
+		})
+	}
+}
+
+func TestDomainMigrationStageCannotExceedProjectRoutingCeiling(t *testing.T) {
+	f, in, _ := migrationFixture(t)
+	source := in.Sources[0]
+	report, err := Preflight(f.Ctx, f.DB, in)
+	if err != nil || len(report.Conflicts) != 0 {
+		t.Fatalf("initial preflight: %+v %v", report.Conflicts, err)
+	}
+	rows := make([]interface{}, 10000)
+	for i := range rows {
+		rows[i] = bson.M{"_id": primitive.NewObjectID(), "tenantId": source.TenantID, "projectId": source.ProjectID, "hostname": fmt.Sprintf("native-%05d.example.test", i), "status": "active", "ownershipStatus": bson.M{"status": models.DomainReady}}
+	}
+	if _, err := f.DB.Collection("project_domains").InsertMany(f.Ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := Preflight(f.Ctx, f.DB, in)
+	if err != nil || len(fresh.Conflicts) == 0 {
+		t.Fatalf("dry run failed to report routing ceiling: %+v %v", fresh.Conflicts, err)
+	}
+	if err = Stage(f.Ctx, f.DB, report); err == nil {
+		t.Fatalf("import exceeded routing ceiling: %v", err)
+	}
+	if count, e := f.DB.Collection("project_domain_authorities").CountDocuments(f.Ctx, bson.M{}); e != nil || count != 0 {
+		t.Fatalf("failed oversized import advanced authority: %d %v", count, e)
 	}
 }

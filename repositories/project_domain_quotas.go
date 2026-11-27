@@ -94,6 +94,9 @@ func (r *ProjectDomainRepository) checkCapacity(ctx context.Context, in models.D
 		if !tenantWide {
 			f["projectId"] = in.Scope.ProjectID
 			totalLimit, unverifiedLimit = in.Allowance.ProjectLimit, in.Policy.MaxUnverifiedProject
+			if totalLimit > models.MaxProjectDomainAliases {
+				totalLimit = models.MaxProjectDomainAliases
+			}
 		}
 		if totalLimit <= 0 || unverifiedLimit <= 0 {
 			return ErrDomainQuota

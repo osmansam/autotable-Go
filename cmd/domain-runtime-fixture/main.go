@@ -168,6 +168,20 @@ func main() {
 	management.Post("/:id/verify", controllers.VerifyProjectDomain)
 	management.Post("/:id/primary", controllers.MakePrimaryProjectDomain)
 	management.Delete("/:id", controllers.RemoveProjectDomain)
+	app.Get("/api/v1/:tenant/:project/dynamic/:id?", func(c *fiber.Ctx) error {
+		var project models.Project
+		if err := db.Collection("projects").FindOne(c.UserContext(), bson.M{"tenantId": tenant, "slug": c.Params("project"), "isActive": true}).Decode(&project); err != nil {
+			return c.SendStatus(404)
+		}
+		if c.Params("tenant") != "fixture" || c.Get("X-AutoTable-Expected-Tenant-ID") != tenant.Hex() || c.Get("X-AutoTable-Expected-Project-ID") != project.ID.Hex() {
+			return c.SendStatus(409)
+		}
+		if c.Get("Authorization") != "" || c.Get("Cookie") != "" {
+			return c.SendStatus(401)
+		}
+		dataReads.Add(1)
+		return c.JSON(fiber.Map{"data": fiber.Map{"item": fiber.Map{"id": c.Params("id"), "projectId": project.ID.Hex(), "name": "Public fixture item"}}})
+	})
 	app.Post("/api/v1/:tenant/:project/dynamic/workflow/loadPublicPage", func(c *fiber.Ctx) error {
 		var project models.Project
 		if err := db.Collection("projects").FindOne(c.UserContext(), bson.M{"tenantId": tenant, "slug": c.Params("project"), "isActive": true}).Decode(&project); err != nil {
@@ -211,6 +225,16 @@ func main() {
 			_, err = db.Collection("tenants").UpdateOne(c.UserContext(), bson.M{"_id": tenant}, bson.M{"$set": bson.M{"isActive": input.Enabled}})
 		case "projectActive":
 			_, err = db.Collection("projects").UpdateOne(c.UserContext(), bson.M{"_id": projects[0]}, bson.M{"$set": bson.M{"isActive": input.Enabled}})
+		case "reuseSlug":
+			_, err = db.Collection("projects").UpdateOne(c.UserContext(), bson.M{"_id": projects[0]}, bson.M{"$set": bson.M{"slug": "renamed"}})
+			if err == nil {
+				_, err = db.Collection("projects").UpdateOne(c.UserContext(), bson.M{"_id": projects[1]}, bson.M{"$set": bson.M{"slug": "project0"}})
+			}
+		case "restoreSlugs":
+			_, err = db.Collection("projects").UpdateOne(c.UserContext(), bson.M{"_id": projects[1]}, bson.M{"$set": bson.M{"slug": "project1"}})
+			if err == nil {
+				_, err = db.Collection("projects").UpdateOne(c.UserContext(), bson.M{"_id": projects[0]}, bson.M{"$set": bson.M{"slug": "project0"}})
+			}
 		case "rename":
 			_, err = db.Collection("projects").UpdateOne(c.UserContext(), bson.M{"_id": projects[0]}, bson.M{"$set": bson.M{"slug": input.Value}})
 		case "role":

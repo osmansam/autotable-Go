@@ -255,8 +255,5 @@ func ResumeQuarantined(ctx context.Context, db *mongo.Database, target models.Do
 		return repositories.ErrDomainConflict
 	}
 	r := repositories.NewProjectDomainRepository(db)
-	if err := r.ResumeQuarantinedDomain(ctx, models.DomainMutationInput{Scope: models.DomainScope{TenantID: tenantID, ProjectID: projectID}, DomainID: domainID, Now: time.Now().UTC(), Policy: models.DefaultDomainPolicy(), TargetBinding: models.DomainTargetBinding(target)}, target.ID); err != nil {
-		return err
-	}
-	return audit(ctx, db, target.ID, operator, reason, "resume_quarantine_reconciliation", bson.M{"domainId": domainID, "tenantId": tenantID, "projectId": projectID})
+	return r.ResumeQuarantinedDomain(ctx, models.DomainMutationInput{Operator: operator, Reason: reason, Scope: models.DomainScope{TenantID: tenantID, ProjectID: projectID}, DomainID: domainID, Now: time.Now().UTC(), Policy: models.DefaultDomainPolicy(), TargetBinding: models.DomainTargetBinding(target)}, target.ID)
 }

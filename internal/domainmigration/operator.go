@@ -48,64 +48,91 @@ type OperationStatus struct {
 	Hostname   string             `json:"hostname,omitempty"`
 	Legacy     bool               `json:"legacy"`
 }
+type StatusOptions struct {
+	Page, Limit    int
+	IncludeHistory bool
+}
 type DomainOperatorStatus struct {
-	Authority  models.DomainAuthority `json:"authority"`
-	Domains    []models.ProjectDomain `json:"domains"`
-	Operations []OperationStatus      `json:"operations"`
+	Authority            models.DomainAuthority `json:"authority"`
+	Domains              []models.ProjectDomain `json:"domains"`
+	Operations           []OperationStatus      `json:"operations"`
+	Page                 int                    `json:"page"`
+	Limit                int                    `json:"limit"`
+	HasMore              bool                   `json:"hasMore"`
+	IncludeHistory       bool                   `json:"includeHistory"`
+	DomainTotal          int64                  `json:"domainTotal"`
+	NativeOperationTotal int64                  `json:"nativeOperationTotal"`
+	LegacyOperationTotal int64                  `json:"legacyOperationTotal"`
 }
 
-func Status(ctx context.Context, db *mongo.Database, id string) (DomainOperatorStatus, error) {
+// Outstanding evidence is the default. Historical volume must never hide the
+// exact operation IDs needed to settle quarantine; full history is paginated.
+func Status(ctx context.Context, db *mongo.Database, id string, requested ...StatusOptions) (DomainOperatorStatus, error) {
+	settings := StatusOptions{Page: 1, Limit: 100}
 	result := DomainOperatorStatus{Domains: []models.ProjectDomain{}, Operations: []OperationStatus{}}
+	if len(requested) > 1 {
+		return result, fmt.Errorf("one status page is required")
+	}
+	if len(requested) == 1 {
+		settings = requested[0]
+		if settings.Page == 0 {
+			settings.Page = 1
+		}
+		if settings.Limit == 0 {
+			settings.Limit = 100
+		}
+	}
+	if settings.Page < 1 || settings.Page > 1000000 || settings.Limit < 1 || settings.Limit > 500 {
+		return result, fmt.Errorf("invalid bounded status page")
+	}
+	result.Page, result.Limit, result.IncludeHistory = settings.Page, settings.Limit, settings.IncludeHistory
 	r := repositories.NewProjectDomainRepository(db)
-	a, err := r.Authority(ctx, id)
+	authority, err := r.Authority(ctx, id)
 	if err != nil {
 		return result, err
 	}
-	result.Authority = a
-	cur, err := db.Collection("project_domains").Find(ctx, bson.M{"deploymentTargetId": id}, options.Find().SetSort(bson.D{{Key: "hostname", Value: 1}}).SetLimit(10001))
+	result.Authority = authority
+	readPage := func(name string, filter bson.M, sort bson.D, output interface{}) (int64, error) {
+		total, err := db.Collection(name).CountDocuments(ctx, filter)
+		if err != nil {
+			return 0, err
+		}
+		cursor, err := db.Collection(name).Find(ctx, filter, options.Find().SetSort(sort).SetSkip(int64(settings.Page-1)*int64(settings.Limit)).SetLimit(int64(settings.Limit)))
+		if err != nil {
+			return 0, err
+		}
+		defer cursor.Close(ctx)
+		if err = cursor.All(ctx, output); err != nil {
+			return 0, err
+		}
+		return total, nil
+	}
+	result.DomainTotal, err = readPage("project_domains", bson.M{"deploymentTargetId": id}, bson.D{{Key: "hostname", Value: 1}, {Key: "_id", Value: 1}}, &result.Domains)
 	if err != nil {
 		return result, err
 	}
-	err = cur.All(ctx, &result.Domains)
-	_ = cur.Close(ctx)
-	if err != nil {
-		return result, err
-	}
-	if len(result.Domains) > 10000 {
-		return result, fmt.Errorf("operator domain inventory exceeds observation limit")
-	}
-	cur, err = db.Collection("project_domain_operations").Find(ctx, bson.M{"targetId": id}, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(10001))
-	if err != nil {
-		return result, err
+	operationFilter := bson.M{"targetId": id}
+	if !settings.IncludeHistory {
+		operationFilter["outcome"] = bson.M{"$in": bson.A{"dispatched", "ambiguous"}}
 	}
 	var native []models.DomainOperation
-	err = cur.All(ctx, &native)
-	_ = cur.Close(ctx)
+	result.NativeOperationTotal, err = readPage("project_domain_operations", operationFilter, bson.D{{Key: "_id", Value: 1}}, &native)
 	if err != nil {
 		return result, err
 	}
-	if len(native) > 10000 {
-		return result, fmt.Errorf("operator operation inventory exceeds observation limit")
-	}
-	for _, op := range native {
-		result.Operations = append(result.Operations, OperationStatus{ID: op.ID, DomainID: op.DomainID, Generation: op.Version, Kind: op.Kind, Outcome: op.Outcome, Hostname: op.Hostname})
-	}
-	cur, err = db.Collection("project_domain_legacy_operations").Find(ctx, bson.M{"targetId": id}, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(10001))
-	if err != nil {
-		return result, err
+	for _, operation := range native {
+		result.Operations = append(result.Operations, OperationStatus{ID: operation.ID, DomainID: operation.DomainID, Generation: operation.Version, Kind: operation.Kind, Outcome: operation.Outcome, Hostname: operation.Hostname})
 	}
 	var legacy []models.DomainLegacyOperation
-	err = cur.All(ctx, &legacy)
-	_ = cur.Close(ctx)
+	result.LegacyOperationTotal, err = readPage("project_domain_legacy_operations", operationFilter, bson.D{{Key: "_id", Value: 1}}, &legacy)
 	if err != nil {
 		return result, err
 	}
-	if len(legacy) > 10000 {
-		return result, fmt.Errorf("operator legacy-operation inventory exceeds observation limit")
+	for _, operation := range legacy {
+		result.Operations = append(result.Operations, OperationStatus{ID: operation.ID, Generation: operation.Generation, Kind: operation.Method, Outcome: operation.Outcome, Hostname: operation.Hostname, Legacy: true})
 	}
-	for _, op := range legacy {
-		result.Operations = append(result.Operations, OperationStatus{ID: op.ID, Generation: op.Generation, Kind: op.Method, Outcome: op.Outcome, Hostname: op.Hostname, Legacy: true})
-	}
+	end := int64(settings.Page) * int64(settings.Limit)
+	result.HasMore = result.DomainTotal > end || result.NativeOperationTotal > end || result.LegacyOperationTotal > end
 	return result, nil
 }
 func RenewMigrationChallenge(ctx context.Context, db *mongo.Database, target models.DomainDeploymentTarget, scope models.DomainScope, id primitive.ObjectID, policy models.DomainPolicy, operator, reason string) (*models.ProjectDomain, error) {

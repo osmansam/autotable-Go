@@ -28,6 +28,13 @@ func NewProjectDomainService(repo *repositories.ProjectDomainRepository, authori
 	}
 	return &ProjectDomainService{repo: repo, authorizer: authorizer, allowances: allowances, config: config}
 }
+func (s *ProjectDomainService) allowance(ctx context.Context, scope models.DomainScope) (models.DomainAllowance, error) {
+	allowance, err := s.allowances.Allowance(ctx, scope)
+	if allowance.ProjectLimit > models.MaxProjectDomainAliases {
+		allowance.ProjectLimit = models.MaxProjectDomainAliases
+	}
+	return allowance, err
+}
 func (s *ProjectDomainService) Enabled() bool { return s != nil && s.config.Enabled }
 func (s *ProjectDomainService) authorize(ctx context.Context, actor models.ManagementAuthorizationSubject, target models.ManagementAuthorizationTarget, permission ManagementPermission) (models.DomainScope, error) {
 	if !s.Enabled() {
@@ -106,7 +113,7 @@ func (s *ProjectDomainService) Add(ctx context.Context, actor models.ManagementA
 	if err != nil {
 		return nil, err
 	}
-	allowance, err := s.allowances.Allowance(ctx, scope)
+	allowance, err := s.allowance(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +134,7 @@ func (s *ProjectDomainService) List(ctx context.Context, actor models.Management
 	if err != nil {
 		return result, err
 	}
-	result.Allowance, err = s.allowances.Allowance(ctx, scope)
+	result.Allowance, err = s.allowance(ctx, scope)
 	if err != nil {
 		return result, err
 	}

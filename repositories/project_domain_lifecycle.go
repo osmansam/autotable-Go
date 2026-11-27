@@ -29,6 +29,18 @@ func (r *ProjectDomainRepository) RetryJob(ctx context.Context, j models.DomainJ
 func (r *ProjectDomainRepository) PendingDomainOperations(ctx context.Context, id primitive.ObjectID) (int64, error) {
 	return r.db.Collection("project_domain_operations").CountDocuments(ctx, bson.M{"domainId": id, "outcome": bson.M{"$in": bson.A{"dispatched", "ambiguous"}}})
 }
+func (r *ProjectDomainRepository) quarantineDomainJob(ctx context.Context, d models.ProjectDomain, j models.DomainJob, now time.Time) error {
+	if _, err := r.db.Collection("project_domains").UpdateOne(ctx, bson.M{"_id": d.ID}, bson.M{"$set": bson.M{"operationState": "quarantined", "lastErrorCode": "provider_operation_ambiguous", "lastErrorMessage": "A provider operation needs support reconciliation", "nextCheckAt": nil, "updatedAt": now}}); err != nil {
+		return err
+	}
+	if _, err := r.db.Collection("projects").UpdateOne(ctx, bson.M{"_id": d.ProjectID, "tenantId": d.TenantID, "primaryDomainId": d.ID}, bson.M{"$unset": bson.M{"primaryDomainId": ""}}); err != nil {
+		return err
+	}
+	if err := r.FinishJob(ctx, j, "quarantined"); err != nil {
+		return err
+	}
+	return r.domainAudit(ctx, d, primitive.NilObjectID, "quarantine", now)
+}
 func (r *ProjectDomainRepository) QuarantineJob(ctx context.Context, j models.DomainJob, now time.Time) error {
 	return r.withDomainTransaction(ctx, jobScope(j), func(sc mongo.SessionContext) error {
 		d, err := r.Get(sc, jobScope(j), j.DomainID)
@@ -38,26 +50,34 @@ func (r *ProjectDomainRepository) QuarantineJob(ctx context.Context, j models.Do
 		if _, err = r.db.Collection("project_domain_operations").UpdateMany(sc, bson.M{"domainId": d.ID, "outcome": "dispatched"}, bson.M{"$set": bson.M{"outcome": "ambiguous"}}); err != nil {
 			return err
 		}
-		if _, err = r.db.Collection("project_domains").UpdateOne(sc, bson.M{"_id": d.ID}, bson.M{"$set": bson.M{"operationState": "quarantined", "lastErrorCode": "provider_operation_ambiguous", "lastErrorMessage": "A provider operation needs support reconciliation", "nextCheckAt": nil, "updatedAt": now}}); err != nil {
-			return err
-		}
-		if _, err = r.db.Collection("projects").UpdateOne(sc, bson.M{"_id": d.ProjectID, "tenantId": d.TenantID, "primaryDomainId": d.ID}, bson.M{"$unset": bson.M{"primaryDomainId": ""}}); err != nil {
-			return err
-		}
-		if err = r.FinishJob(sc, j, "quarantined"); err != nil {
-			return err
-		}
-		return r.domainAudit(sc, *d, primitive.NilObjectID, "quarantine", now)
+		return r.quarantineDomainJob(sc, *d, j, now)
 	})
 }
 func (r *ProjectDomainRepository) MarkOperationAmbiguous(ctx context.Context, op models.DomainOperation, j models.DomainJob, now time.Time) error {
-	// A known old acknowledgement may settle this exact ledger row later, but
-	// cannot release quarantine or activate a newer desired generation.
-	_, err := r.db.Collection("project_domain_operations").UpdateOne(ctx, bson.M{"_id": op.ID, "domainId": op.DomainID, "outcome": "dispatched"}, bson.M{"$set": bson.M{"outcome": "ambiguous"}})
-	if err != nil {
-		return err
+	if op.ID.IsZero() || op.DomainID != j.DomainID || op.JobID != j.ID || op.LeaseID != j.LeaseID || op.Version != j.Version || op.TenantID != j.TenantID || op.ProjectID != j.ProjectID {
+		return ErrDomainVersion
 	}
-	return r.QuarantineJob(ctx, j, now)
+	return r.withDomainTransaction(ctx, jobScope(j), func(sc mongo.SessionContext) error {
+		// Settlement and uncertainty contend on this exact attempt. A late report
+		// cannot reopen a terminal operation or alter newer dispatched work.
+		changed, err := r.db.Collection("project_domain_operations").UpdateOne(sc, bson.M{"_id": op.ID, "domainId": op.DomainID, "jobId": op.JobID, "leaseId": op.LeaseID, "version": op.Version, "targetId": op.TargetID, "outcome": "dispatched"}, bson.M{"$set": bson.M{"outcome": "ambiguous"}})
+		if err != nil {
+			return err
+		}
+		if changed.MatchedCount == 0 {
+			return ErrDomainVersion
+		}
+		d, err := r.Get(sc, jobScope(j), op.DomainID)
+		if err != nil {
+			return err
+		}
+		if d.Hostname != op.Hostname || d.DeploymentTargetID != op.TargetID {
+			return ErrDomainVersion
+		}
+		// A genuinely outstanding old mutation still fences a newer desired remove
+		// generation; generation equality is deliberately not required here.
+		return r.quarantineDomainJob(sc, *d, j, now)
+	})
 }
 func (r *ProjectDomainRepository) ApplyOperationAcknowledgement(ctx context.Context, op models.DomainOperation, success bool, now time.Time) error {
 	scope := models.DomainScope{TenantID: op.TenantID, ProjectID: op.ProjectID}
@@ -117,32 +137,36 @@ func (r *ProjectDomainRepository) FinishCheck(ctx context.Context, in models.Dom
 		if n != 1 {
 			return ErrDomainVersion
 		}
-		preserveActive := d.Status == "active" && in.FailureCode != ""
-		if !preserveActive {
-			if in.Ownership.Status == models.DomainReady && d.Ownership.Status != models.DomainReady {
-				if !in.Now.Before(d.ReservationExpiresAt) || !in.Ownership.CheckedAt.Before(d.ReservationExpiresAt) {
-					return ErrDomainBusy
-				}
-				d.Ownership = in.Ownership
-			} else if d.Ownership.Status != models.DomainReady && in.Ownership.Status != "" {
-				d.Ownership = in.Ownership
-			}
-			if in.State.Ownership.Status != "" {
-				d.ProviderOwnership = in.State.Ownership
-			}
-			if in.State.DNS.Status != "" {
-				d.DNS = in.State.DNS
-			}
-			if in.State.TLS.Status != "" {
-				d.TLS = in.State.TLS
-			}
-			if in.State.Routing.Status != "" {
-				d.Routing = in.State.Routing
-			}
-			if in.State.DNSRecords != nil {
-				d.DNSRecords = in.State.DNSRecords
+		// Keep last known positives for unavailable evidence, but a completed
+		// adverse observation must take effect even if a later read failed.
+		definiteNegative := false
+		for _, observation := range []models.DomainObservation{in.State.Ownership, in.State.DNS, in.State.TLS, in.State.Routing} {
+			if !observation.CheckedAt.IsZero() && (observation.Status == models.DomainPending || observation.Status == models.DomainError) {
+				definiteNegative = true
 			}
 		}
+		preserveActive := d.Status == "active" && in.FailureCode != "" && !definiteNegative
+		if in.Ownership.Status == models.DomainReady && d.Ownership.Status != models.DomainReady {
+			if !in.Now.Before(d.ReservationExpiresAt) || !in.Ownership.CheckedAt.Before(d.ReservationExpiresAt) {
+				return ErrDomainBusy
+			}
+			d.Ownership = in.Ownership
+		} else if d.Ownership.Status != models.DomainReady && in.Ownership.Status != "" {
+			d.Ownership = in.Ownership
+		}
+		apply := func(destination *models.DomainObservation, observation models.DomainObservation) {
+			if observation.Status != "" && observation.Status != models.DomainUnknown && !observation.CheckedAt.IsZero() {
+				*destination = observation
+			}
+		}
+		apply(&d.ProviderOwnership, in.State.Ownership)
+		apply(&d.DNS, in.State.DNS)
+		apply(&d.TLS, in.State.TLS)
+		apply(&d.Routing, in.State.Routing)
+		if in.State.DNSRecords != nil && (len(in.State.DNSRecords) > 0 || !in.State.DNS.CheckedAt.IsZero()) {
+			d.DNSRecords = in.State.DNSRecords
+		}
+
 		d.LastCheckedAt = &in.Now
 		d.UpdatedAt = in.Now
 		d.OperationState = "idle"

@@ -208,3 +208,25 @@ func TestDomainQuotaRequestWindowAndCooldown(t *testing.T) {
 		t.Fatalf("manual cooldown not enforced: %v", err)
 	}
 }
+
+func TestDomainRegistryCustomAllowanceCannotExceedRoutingCeiling(t *testing.T) {
+	f, r, scope := domainFixture(t)
+	rows := make([]interface{}, 10000)
+	for i := range rows {
+		rows[i] = bson.M{"_id": primitive.NewObjectID(), "tenantId": scope.TenantID, "projectId": scope.ProjectID, "hostname": fmt.Sprintf("held-%05d.example.test", i), "ownershipStatus.status": models.DomainReady}
+	}
+	// Use a nested persisted observation rather than a dotted document key.
+	for _, row := range rows {
+		document := row.(bson.M)
+		delete(document, "ownershipStatus.status")
+		document["ownershipStatus"] = bson.M{"status": models.DomainReady}
+	}
+	if _, err := f.DB.Collection("project_domains").InsertMany(f.Ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	input := domainInput(scope, "overflow.example.test")
+	input.Allowance = models.DomainAllowance{ProjectLimit: 20000, TenantLimit: 20000}
+	if _, err := r.Reserve(f.Ctx, input); !errors.Is(err, ErrDomainQuota) {
+		t.Fatalf("custom allowance bypassed supported cardinality: %v", err)
+	}
+}

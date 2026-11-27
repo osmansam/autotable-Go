@@ -231,12 +231,21 @@ func (s *DomainRoutingService) routing(ctx context.Context, p models.DomainRunti
 	// Aliases are metadata, not an authorization cache. The exact incoming
 	// claim was already checked using a primary linearizable read above.
 	countDomainQuery(ctx)
-	cur, err := s.repo.Database().Collection("project_domains", options.Collection().SetReadPreference(readpref.Primary())).Find(ctx, f, options.Find().SetProjection(bson.M{"_id": 1, "hostname": 1}).SetLimit(1000).SetBatchSize(1000))
+	cur, err := s.repo.Database().Collection("project_domains", options.Collection().SetReadPreference(readpref.Primary())).Find(ctx, f, options.Find().SetProjection(bson.M{"_id": 1, "hostname": 1}).SetLimit(models.MaxProjectDomainAliases+1).SetBatchSize(1000))
 	if err != nil {
 		return nil, err
 	}
 	defer cur.Close(ctx)
-	for cur.Next(ctx) {
+	for {
+		if cur.RemainingBatchLength() == 0 && cur.ID() != 0 {
+			countDomainQuery(ctx)
+		}
+		if !cur.Next(ctx) {
+			break
+		}
+		if len(result.ActiveHostnames) >= models.MaxProjectDomainAliases {
+			return nil, ErrDomainUnavailable
+		}
 		var d models.ProjectDomain
 		if err = cur.Decode(&d); err != nil {
 			return nil, err

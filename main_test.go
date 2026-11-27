@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -142,5 +143,46 @@ func TestCorsWildcardPreflight(t *testing.T) {
 		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != want {
 			t.Errorf("origin %s: got %q want %q", origin, got, want)
 		}
+	}
+}
+
+func TestDomainCORSStableScopeAndRetryAfter(t *testing.T) {
+	app := fiber.New()
+	app.Use(corsFromConfig(&configs.Config{CorsWhitelist: []string{"https://panel.example.test"}}))
+	app.Get("/domains", func(c *fiber.Ctx) error { c.Set("Retry-After", "60"); return c.SendStatus(429) })
+	request := httptest.NewRequest(http.MethodOptions, "/domains", nil)
+	request.Header.Set("Origin", "https://panel.example.test")
+	request.Header.Set("Access-Control-Request-Method", "GET")
+	request.Header.Set("Access-Control-Request-Headers", "x-autotable-expected-tenant-id,x-autotable-expected-project-id,authorization")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	for _, header := range []string{"x-autotable-expected-tenant-id", "x-autotable-expected-project-id"} {
+		if !strings.Contains(strings.ToLower(response.Header.Get("Access-Control-Allow-Headers")), header) {
+			t.Fatalf("scope header rejected by browser preflight: %s", header)
+		}
+	}
+	request = httptest.NewRequest(http.MethodGet, "/domains", nil)
+	request.Header.Set("Origin", "https://panel.example.test")
+	response, err = app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 429 || response.Header.Get("Access-Control-Allow-Origin") != "https://panel.example.test" || !strings.Contains(strings.ToLower(response.Header.Get("Access-Control-Expose-Headers")), "retry-after") {
+		t.Fatalf("browser cannot observe backoff: %d %#v", response.StatusCode, response.Header)
+	}
+	request = httptest.NewRequest(http.MethodOptions, "/domains", nil)
+	request.Header.Set("Origin", "https://untrusted.example.test")
+	request.Header.Set("Access-Control-Request-Method", "GET")
+	response, err = app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("customer origin gained management CORS trust")
 	}
 }

@@ -15,23 +15,40 @@ import (
 	"github.com/osmansam/autotableGo/repositories"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/writeconcern"
 )
 
 type domainWorkerProvider struct {
-	mu            sync.Mutex
-	attached      bool
-	tlsReady      bool
-	detachStarted chan struct{}
-	detachRelease chan struct{}
-	inspectError  error
-	attachError   error
-	attachCalls   int
-	detachError   error
+	inspectCalls     int
+	detachCalls      int
+	dnsMisconfigured bool
+	tlsUnavailable   bool
+	verifyCalls      int
+	ownershipPending bool
+	mu               sync.Mutex
+	attached         bool
+	tlsReady         bool
+	detachStarted    chan struct{}
+	detachRelease    chan struct{}
+	inspectError     error
+	attachError      error
+	attachCalls      int
+	detachError      error
 }
 
 func (p *domainWorkerProvider) state() models.ProviderDomainState {
 	ready := models.DomainObservation{Status: models.DomainReady, CheckedAt: time.Now(), Source: "fixture"}
 	s := models.ProviderDomainState{Attached: p.attached, Ownership: ready, DNS: ready, Routing: ready, TLS: ready, DNSRecords: []models.DomainDNSRecord{{Type: "A", Name: "example.com", Value: "203.0.113.10"}}}
+	if p.ownershipPending {
+		s.Ownership.Status = models.DomainPending
+	}
+	if p.dnsMisconfigured {
+		s.DNS.Status = models.DomainPending
+	}
+	if p.tlsUnavailable {
+		s.TLS = models.DomainObservation{Status: models.DomainUnknown}
+	}
 	if !p.tlsReady {
 		s.TLS.Status = models.DomainPending
 	}
@@ -50,6 +67,7 @@ func (p *domainWorkerProvider) Attach(context.Context, models.DomainDeploymentTa
 func (p *domainWorkerProvider) Inspect(context.Context, models.DomainDeploymentTarget, string) (models.ProviderDomainState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.inspectCalls++
 	return p.state(), p.inspectError
 }
 
@@ -181,6 +199,7 @@ func TestDomainWorkerPermanentErrorAndStaleProof(t *testing.T) {
 func (p *domainWorkerProvider) Verify(context.Context, models.DomainDeploymentTarget, string) (models.ProviderDomainState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.verifyCalls++
 	return p.state(), nil
 }
 func (p *domainWorkerProvider) Detach(ctx context.Context, _ models.DomainDeploymentTarget, _ string) error {
@@ -193,6 +212,7 @@ func (p *domainWorkerProvider) Detach(ctx context.Context, _ models.DomainDeploy
 		}
 	}
 	p.mu.Lock()
+	p.detachCalls++
 	if p.detachError != nil {
 		err := p.detachError
 		p.mu.Unlock()
@@ -495,5 +515,118 @@ func TestDomainWorkerMetricsCountRecoveredAmbiguity(t *testing.T) {
 	}
 	if after := count(); after != before+1 {
 		t.Fatalf("recovered ambiguous mutation not counted: before=%v after=%v", before, after)
+	}
+}
+
+func TestDomainWorkerInactiveScopePreventsProviderMutation(t *testing.T) {
+	for _, collection := range []string{"projects", "tenants"} {
+		for _, kind := range []string{"connect", "verify"} {
+			t.Run(collection+"/"+kind, func(t *testing.T) {
+				f, r, scope, d, p, _, w := domainWorkerFixture(t)
+				now := d.CreatedAt
+				if kind == "verify" {
+					if _, err := w.ProcessNext(f.Ctx, "setup", now); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := w.ProcessNext(f.Ctx, "setup", now.Add(time.Minute)); err != nil {
+						t.Fatal(err)
+					}
+					now = now.Add(2 * time.Minute)
+					if _, err := r.QueueVerification(f.Ctx, models.DomainMutationInput{Scope: scope, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: now, Policy: w.config.Policy}); err != nil {
+						t.Fatal(err)
+					}
+					p.ownershipPending = true
+				}
+				id := scope.ProjectID
+				if collection == "tenants" {
+					id = scope.TenantID
+				}
+				if _, err := f.DB.Collection(collection, options.Collection().SetWriteConcern(writeconcern.Majority())).UpdateOne(f.Ctx, bson.M{"_id": id}, bson.M{"$set": bson.M{"isActive": false}}); err != nil {
+					t.Fatal(err)
+				}
+				beforeAttach, beforeVerify := p.attachCalls, p.verifyCalls
+				beforeOps, err := f.DB.Collection("project_domain_operations").CountDocuments(f.Ctx, bson.M{"domainId": d.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = w.ProcessNext(f.Ctx, "after-deactivation", now); err != nil {
+					t.Fatal(err)
+				}
+				afterOps, err := f.DB.Collection("project_domain_operations").CountDocuments(f.Ctx, bson.M{"domainId": d.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.attachCalls != beforeAttach || p.verifyCalls != beforeVerify || afterOps != beforeOps {
+					t.Fatalf("inactive scope dispatched mutation: attach %d→%d verify %d→%d operations %d→%d", beforeAttach, p.attachCalls, beforeVerify, p.verifyCalls, beforeOps, afterOps)
+				}
+			})
+		}
+	}
+}
+
+func TestDomainActiveCheckAppliesDefiniteNegativeDespiteAnotherReadFailure(t *testing.T) {
+	f, r, scope, d, p, _, w := domainWorkerFixture(t)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt.Add(time.Minute))
+	now := d.CreatedAt.Add(2 * time.Minute)
+	if _, err := r.SetPrimary(f.Ctx, models.DomainMutationInput{Scope: scope, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: now, Policy: w.config.Policy}); err != nil {
+		t.Fatal(err)
+	}
+	p.dnsMisconfigured = true
+	p.tlsUnavailable = true
+	p.inspectError = &DomainProviderError{Code: "certificate_visibility_unavailable", Permanent: true}
+	if _, err := r.QueueVerification(f.Ctx, models.DomainMutationInput{Scope: scope, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: now, Policy: w.config.Policy}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ProcessNext(f.Ctx, "check", now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Get(f.Ctx, scope, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project models.Project
+	if err = f.DB.Collection("projects").FindOne(f.Ctx, bson.M{"_id": scope.ProjectID}).Decode(&project); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status == "active" || got.DNS.Status != models.DomainPending || got.TLS.Status != models.DomainReady || !project.PrimaryDomainID.IsZero() {
+		t.Fatalf("definite DNS failure was discarded with unavailable TLS read: %+v primary=%s", got, project.PrimaryDomainID.Hex())
+	}
+}
+
+func TestDomainRemovalSlotWaitDoesNotConsumeProviderAttemptBudget(t *testing.T) {
+	f, r, scope, d, p, _, w := domainWorkerFixture(t)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt)
+	_, _ = w.ProcessNext(f.Ctx, "setup", d.CreatedAt.Add(time.Minute))
+	w.config.Policy.MaxRemovalAttempts = 3
+	w.config.Policy.ProviderConcurrency = 1
+	now := d.CreatedAt.Add(2 * time.Minute)
+	if _, err := r.BeginRemoval(f.Ctx, models.DomainMutationInput{Scope: scope, DomainID: d.ID, ActorID: primitive.NewObjectID(), Now: now, Policy: w.config.Policy}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.DB.Collection("project_domain_provider_slots").InsertOne(f.Ctx, models.DomainProviderSlot{ID: "shared/0", DomainID: primitive.NewObjectID(), LeaseID: primitive.NewObjectID(), LeaseUntil: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	inspections := p.inspectCalls
+	for i := 0; i < 6; i++ {
+		if _, err := w.ProcessNext(f.Ctx, "waiting", now.Add(time.Duration(i)*2*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.Get(f.Ctx, scope, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OperationState == "failed" || p.inspectCalls != inspections || p.detachCalls != 0 {
+		t.Fatalf("slot waiting spent provider retries: state=%s inspections=%d→%d detach=%d", got.OperationState, inspections, p.inspectCalls, p.detachCalls)
+	}
+	if _, err = f.DB.Collection("project_domain_provider_slots").DeleteOne(f.Ctx, bson.M{"_id": "shared/0"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.ProcessNext(f.Ctx, "available", now.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Get(f.Ctx, scope, d.ID); !errors.Is(err, repositories.ErrDomainNotFound) || p.attached || p.detachCalls != 1 {
+		t.Fatalf("settled slot wait could not finish cleanup: %v attached=%v detaches=%d", err, p.attached, p.detachCalls)
 	}
 }

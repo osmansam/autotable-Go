@@ -5,6 +5,7 @@ package domainmigration
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/osmansam/autotableGo/internal/testmongo"
 	"github.com/osmansam/autotableGo/models"
 	"github.com/osmansam/autotableGo/repositories"
@@ -145,5 +146,151 @@ func TestDomainRecoveryTerminalEvidenceMustMatchExactOperationAndNeverAutoActiva
 	got, _ = r.Get(f.Ctx, models.DomainScope{TenantID: prior.TenantID, ProjectID: prior.ProjectID}, prior.ID)
 	if got.Status != "removing" || got.OperationState != "queued" {
 		t.Fatal("expired unverified claim did not resume cleanup")
+	}
+}
+
+func TestDomainRecoveryOperatorRetriesSettledFailedRemovalAfterProjectDeletion(t *testing.T) {
+	f, target, _, prior := recoveryFixture(t)
+	r := repositories.NewProjectDomainRepository(f.DB)
+	scope := models.DomainScope{TenantID: prior.TenantID, ProjectID: prior.ProjectID}
+	ready := models.DomainObservation{Status: models.DomainReady, Source: "fixture", CheckedAt: time.Now()}
+	if _, err := f.DB.Collection("project_domains").UpdateOne(f.Ctx, bson.M{"_id": prior.ID}, bson.M{"$set": bson.M{"ownershipStatus": ready, "attachmentProvenance": "created"}}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := r.PrepareProjectDomainDeletion(f.Ctx, scope, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.DB.Collection("projects").DeleteOne(f.Ctx, bson.M{"_id": scope.ProjectID}); err != nil {
+		t.Fatal(err)
+	}
+	p := &providerFixture{attached: true, tls: true, detachError: &services.DomainProviderError{Code: "provider_credential_unavailable", Permanent: true}}
+	worker := services.NewProjectDomainWorker(r, p, dnsFixture{}, models.ProjectDomainConfig{Enabled: true, Policy: models.DefaultDomainPolicy(), Targets: []models.DomainDeploymentTarget{target}})
+	if _, err := worker.ProcessNext(f.Ctx, "initial-cleanup", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := r.Get(f.Ctx, scope, prior.ID)
+	if err != nil || failed.OperationState != "failed" {
+		t.Fatalf("known removal failure not retained: %+v %v", failed, err)
+	}
+	p.detachError = nil
+	if err = ResumeQuarantined(f.Ctx, f.DB, target, scope.TenantID, scope.ProjectID, prior.ID, "support-operator", "Credentials repaired; retry settled orphan cleanup"); err != nil {
+		t.Fatalf("supported operator path cannot retry orphan removal: %v", err)
+	}
+	if _, err = worker.ProcessNext(f.Ctx, "retried-cleanup", now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Get(f.Ctx, scope, prior.ID); !errors.Is(err, repositories.ErrDomainNotFound) || p.attached {
+		t.Fatalf("orphan cleanup never released settled claim: %v attached=%v", err, p.attached)
+	}
+	if n, err := f.DB.Collection("project_domain_operator_events").CountDocuments(f.Ctx, bson.M{"operator": "support-operator", "details.domainId": prior.ID}); err != nil || n != 1 {
+		t.Fatalf("support requeue missing audit: %d %v", n, err)
+	}
+}
+
+func TestDomainRecoveryLateAmbiguityCannotRequarantineSettledNewWork(t *testing.T) {
+	for _, inFlight := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new-inflight=%v", inFlight), func(t *testing.T) {
+			f, target, _, prior := recoveryFixture(t)
+			r := repositories.NewProjectDomainRepository(f.DB)
+			scope := models.DomainScope{TenantID: prior.TenantID, ProjectID: prior.ProjectID}
+			ready := models.DomainObservation{Status: models.DomainReady, CheckedAt: time.Now(), Source: "fixture"}
+			if _, err := f.DB.Collection("project_domains").UpdateOne(f.Ctx, bson.M{"_id": prior.ID}, bson.M{"$set": bson.M{"ownershipStatus": ready}}); err != nil {
+				t.Fatal(err)
+			}
+			oldJob, err := r.LeaseNext(f.Ctx, "old-worker", prior.CreatedAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldOperation, err := r.RecordDispatch(f.Ctx, models.DomainOperationInput{Job: *oldJob, Kind: "attach", Now: prior.CreatedAt, TargetBinding: models.DomainTargetBinding(target)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = r.MarkOperationAmbiguous(f.Ctx, *oldOperation, *oldJob, prior.CreatedAt); err != nil {
+				t.Fatal(err)
+			}
+			evidence := TerminalEvidence{Operator: "operator", Reason: "Exact operation proven applied", Kind: "provider-terminal", Reference: "provider-case-terminal", DomainID: prior.ID, Operations: []TerminalOperation{{ID: oldOperation.ID, Generation: oldOperation.Version, Kind: oldOperation.Kind, Outcome: "applied"}}}
+			if err = ResolveTerminalEvidence(f.Ctx, f.DB, target.ID, evidence); err != nil {
+				t.Fatal(err)
+			}
+			if err = ResumeQuarantined(f.Ctx, f.DB, target, scope.TenantID, scope.ProjectID, prior.ID, "operator", "Resume settled native work"); err != nil {
+				t.Fatal(err)
+			}
+			worker := services.NewProjectDomainWorker(r, &providerFixture{attached: true, tls: true}, dnsFixture{}, models.ProjectDomainConfig{Enabled: true, Policy: models.DefaultDomainPolicy(), Targets: []models.DomainDeploymentTarget{target}})
+			now := time.Now().UTC()
+			if _, err = worker.ProcessNext(f.Ctx, "resumed", now); err != nil {
+				t.Fatal(err)
+			}
+			active, err := r.Get(f.Ctx, scope, prior.ID)
+			if err != nil || active.Status != "active" {
+				t.Fatalf("support recovery did not activate: %+v %v", active, err)
+			}
+			if _, err = r.SetPrimary(f.Ctx, models.DomainMutationInput{Scope: scope, DomainID: prior.ID, ActorID: primitive.NewObjectID(), Now: now, Policy: models.DefaultDomainPolicy()}); err != nil {
+				t.Fatal(err)
+			}
+			var newOperation *models.DomainOperation
+			if inFlight {
+				now = now.Add(time.Minute)
+				if _, err = r.QueueVerification(f.Ctx, models.DomainMutationInput{Scope: scope, DomainID: prior.ID, ActorID: primitive.NewObjectID(), Now: now, Policy: models.DefaultDomainPolicy()}); err != nil {
+					t.Fatal(err)
+				}
+				job, e := r.LeaseNext(f.Ctx, "new-worker", now)
+				if e != nil || job == nil {
+					t.Fatalf("new job: %+v %v", job, e)
+				}
+				newOperation, err = r.RecordDispatch(f.Ctx, models.DomainOperationInput{Job: *job, Kind: "verify", Now: now, TargetBinding: models.DomainTargetBinding(target)})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The old HTTP response can arrive after authoritative settlement and resume.
+			if err = r.MarkOperationAmbiguous(f.Ctx, *oldOperation, *oldJob, now.Add(time.Second)); err != nil && !errors.Is(err, repositories.ErrDomainVersion) {
+				t.Fatal(err)
+			}
+			got, err := r.Get(f.Ctx, scope, prior.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.OperationState == "quarantined" || got.Version != active.Version {
+				t.Fatalf("settled old attempt re-quarantined recovered generation: %+v", got)
+			}
+			var project models.Project
+			if err = f.DB.Collection("projects").FindOne(f.Ctx, bson.M{"_id": scope.ProjectID}).Decode(&project); err != nil || project.PrimaryDomainID != prior.ID {
+				t.Fatalf("late old result cleared current primary: %+v %v", project, err)
+			}
+			if inFlight {
+				var op models.DomainOperation
+				if err = f.DB.Collection("project_domain_operations").FindOne(f.Ctx, bson.M{"_id": newOperation.ID}).Decode(&op); err != nil || op.Outcome != "dispatched" {
+					t.Fatalf("late old result changed newer operation: %+v %v", op, err)
+				}
+			}
+		})
+	}
+}
+func TestDomainRecoveryGenuineOldAmbiguityStillFencesNewRemovalGeneration(t *testing.T) {
+	f, target, _, prior := recoveryFixture(t)
+	r := repositories.NewProjectDomainRepository(f.DB)
+	scope := models.DomainScope{TenantID: prior.TenantID, ProjectID: prior.ProjectID}
+	job, err := r.LeaseNext(f.Ctx, "old", prior.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := r.RecordDispatch(f.Ctx, models.DomainOperationInput{Job: *job, Kind: "attach", Now: prior.CreatedAt, TargetBinding: models.DomainTargetBinding(target)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removing, err := r.BeginRemoval(f.Ctx, models.DomainMutationInput{Scope: scope, DomainID: prior.ID, ActorID: primitive.NewObjectID(), Now: time.Now(), Policy: models.DefaultDomainPolicy()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removing.Version == op.Version {
+		t.Fatal("test did not advance desired generation")
+	}
+	if err = r.MarkOperationAmbiguous(f.Ctx, *op, *job, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Get(f.Ctx, scope, prior.ID)
+	if err != nil || got.OperationState != "quarantined" || got.Version != removing.Version {
+		t.Fatalf("genuine older mutation lost barrier: %+v %v", got, err)
 	}
 }

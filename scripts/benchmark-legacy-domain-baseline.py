@@ -14,12 +14,15 @@ import tempfile
 import threading
 import time
 import urllib.request
+from domain_benchmark_metrics import measure_public_get, summarize_samples
 
 root = Path(__file__).resolve().parents[1]
 website = Path(os.environ.get("DOMAIN_WEBSITE_ROOT", str(root.parent / "ozmishow-nextjs"))).resolve()
 artifact = Path(tempfile.mkdtemp(prefix="autotable-domain-legacy-baseline-"))
 print(f"Legacy baseline artifacts: {artifact}", flush=True)
-base = "97685f34c07d7f585ea643ae9bbb80ee92ee61d9"
+base = os.environ.get("DOMAIN_BASELINE_REF", "97685f34c07d7f585ea643ae9bbb80ee92ee61d9")
+base = subprocess.check_output(["git", "rev-parse", "--verify", base + "^{commit}"], cwd=website, text=True).strip()
+baseline_label = os.environ.get("DOMAIN_BASELINE_LABEL", "exact committed pre-feature code")
 source = artifact / "source"
 source.mkdir()
 archive = subprocess.check_output(["git", "archive", base], cwd=website)
@@ -76,13 +79,7 @@ try:
         except OSError: pass
         time.sleep(.1)
     def read(i):
-        start = time.perf_counter()
-        try:
-            response = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/collection", headers={"Host": f"customer{i%200}.example.test"}), timeout=10)
-            response.read()
-            return {"ms": (time.perf_counter()-start)*1000, "status": response.status}
-        except Exception:
-            return {"ms": (time.perf_counter()-start)*1000, "status": 0}
+        return measure_public_get(f"http://127.0.0.1:{port}/collection", f"customer{i%200}.example.test")
     cold = [read(i) for i in range(200)]
     warm = []
     start = time.monotonic()
@@ -93,10 +90,9 @@ try:
             if pause > 0: time.sleep(pause)
             pending.append(pool.submit(read, i))
         warm = [task.result() for task in pending]
-    def summary(rows):
-        values = sorted(row["ms"] for row in rows)
-        return {"requests": len(rows), "errors": sum(row["status"] != 200 for row in rows), "p50": values[int(len(values)*.5)-1], "p95": values[int(len(values)*.95)-1], "p99": values[int(len(values)*.99)-1]}
-    result = {"base": base, "baseline": "exact committed pre-feature code; unrelated initial dirty edits excluded", "versions": {"next": "15.5.12", "node": subprocess.check_output(["node", "--version"], text=True).strip()}, "projects": 200, "warmRate": 50, "warmSeconds": 60, "cold": summary(cold), "warm": summary(warm), "backendReads": counts, "nativeLookups": 0}
+    summary = summarize_samples
+    healthy = all(row["status"] == 200 for row in cold + warm)
+    result = {"healthy": healthy, "base": base, "baseline": baseline_label + "; unrelated initial dirty edits excluded", "versions": {"next": "15.5.12", "node": subprocess.check_output(["node", "--version"], text=True).strip()}, "projects": 200, "warmRate": 50, "warmSeconds": 60, "cold": summary(cold), "warm": summary(warm), "backendReads": counts, "nativeLookups": 0}
     (artifact / "benchmark.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result), flush=True)
     assert result["cold"]["errors"] == result["warm"]["errors"] == 0

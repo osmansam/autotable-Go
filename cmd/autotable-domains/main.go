@@ -24,6 +24,8 @@ type commandOptions struct {
 	Operator, Reason, Hostname                                           string
 	TenantID, ProjectID, DomainID, RecoveryID                            string
 	Apply, Repair                                                        bool
+	IncludeHistory                                                       bool
+	Page, Limit                                                          int
 	Timeout                                                              time.Duration
 }
 
@@ -52,11 +54,17 @@ func parseOptions(args []string) (commandOptions, error) {
 	f.StringVar(&o.ProjectID, "project-id", "", "exact destination/current project ObjectId")
 	f.StringVar(&o.DomainID, "domain-id", "", "exact current native domain ObjectId")
 	f.StringVar(&o.RecoveryID, "recovery-id", "", "fresh recovery challenge ObjectId")
+	f.IntVar(&o.Page, "page", 1, "operator status page (1-based)")
+	f.IntVar(&o.Limit, "limit", 100, "operator status page size (1-500)")
+	f.BoolVar(&o.IncludeHistory, "include-history", false, "include settled operations in paginated operator status")
 	f.BoolVar(&o.Apply, "apply", false, "execute the named action; omitted means database read-only dry run")
 	f.BoolVar(&o.Repair, "repair", false, "allow fenced reconciliation to restore provider attachment/verification with a durable dispatch ledger")
 	f.DurationVar(&o.Timeout, "timeout", 2*time.Minute, "bounded command deadline (maximum 30m)")
 	if err := f.Parse(args[1:]); err != nil {
 		return o, err
+	}
+	if o.Page < 1 || o.Page > 1000000 || o.Limit < 1 || o.Limit > 500 {
+		return o, fmt.Errorf("invalid bounded operator status page")
 	}
 	if f.NArg() != 0 || o.Database == "" || (o.URI == "") == (o.URIEnv == "") || o.Timeout <= 0 || o.Timeout > 30*time.Minute {
 		return o, fmt.Errorf("one explicit --uri-env/--uri, --database and a bounded timeout are required")
@@ -103,8 +111,8 @@ func readJSON(path string, target interface{}) error {
 		return fmt.Errorf("reviewed JSON file is unavailable")
 	}
 	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, (2<<20)+1))
-	if err != nil || len(raw) > 2<<20 {
+	raw, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
+	if err != nil || len(raw) > 16<<20 {
 		return fmt.Errorf("reviewed JSON file exceeds the supported size")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -192,7 +200,7 @@ func execute(ctx context.Context, db *mongo.Database, o commandOptions, output i
 		return encode(impact)
 	}
 	if !o.Apply || o.Command == "status" {
-		status, err := domainmigration.Status(ctx, db, o.TargetID)
+		status, err := domainmigration.Status(ctx, db, o.TargetID, domainmigration.StatusOptions{Page: o.Page, Limit: o.Limit, IncludeHistory: o.IncludeHistory})
 		if err != nil {
 			return err
 		}
