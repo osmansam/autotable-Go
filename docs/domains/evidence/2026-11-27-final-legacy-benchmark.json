@@ -1,0 +1,42 @@
+{
+  "healthy": true,
+  "base": "97685f34c07d7f585ea643ae9bbb80ee92ee61d9",
+  "baseline": "exact committed pre-feature code; unrelated initial dirty edits excluded",
+  "versions": {
+    "next": "15.5.12",
+    "node": "v22.22.0"
+  },
+  "projects": 200,
+  "warmRate": 50,
+  "warmSeconds": 60,
+  "cold": {
+    "requests": 200,
+    "errors": 0,
+    "p50": 10.987250017933547,
+    "p95": 12.812665983801708,
+    "p99": 28.130582999438047,
+    "ttfb": {
+      "p50": 10.970500006806105,
+      "p95": 12.798832991393283,
+      "p99": 28.11883299727924
+    }
+  },
+  "warm": {
+    "requests": 3000,
+    "errors": 0,
+    "p50": 7.612417015479878,
+    "p95": 8.568249992094934,
+    "p99": 23.686208005528897,
+    "ttfb": {
+      "p50": 7.600624987389892,
+      "p95": 8.557416993426159,
+      "p99": 23.68045801995322
+    }
+  },
+  "backendReads": {
+    "domains": 2,
+    "metadata": 200,
+    "workflow": 200
+  },
+  "nativeLookups": 0
+}

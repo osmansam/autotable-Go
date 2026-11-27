@@ -2,6 +2,22 @@
 
 One fresh whole-change review was performed. The single fix pass addresses all 10 Important findings and the two issues regraded Important. The pending DNS wording minor remains deferred. No second review was commissioned.
 
+## Verification status
+
+| Check | Result |
+| --- | --- |
+| Complete Go suite | PASS |
+| Owned Mongo replica-set suites | PASS, six packages |
+| Committed website suite | PASS, 393 files / 3,309 tests |
+| Panel suite | PASS, 194 files / 1,142 tests |
+| Website type check and lint | PASS, existing warning baseline |
+| Panel build and lint | PASS |
+| Production native routing | PASS, 49 checks |
+| Real Mongo suspension and recovery | PASS, no-store 503 around 806 ms; asset 200 |
+| Production latency | FAIL, fresh resolver p95 444.8 ms / p99 451.4 ms; target 50 / 100 ms |
+
+The working website checkout also contains separate editor work with two failing editor-panel expectations. The isolated committed feature suite passes, and those unrelated edits remain untouched. The final fixture generates its own admin secret and advances its synthetic clock to the actual durable next due job, so startup and scheduling do not depend on local environment files or jitter luck.
+
 ## Review report
 
 # Native project domains whole-change review
@@ -98,7 +114,7 @@ Task 4: complete (commits 7bbb4c4..1f46130, tests: bash scripts/test-project-dom
 Task 5: complete (commits 1f46130..55558f3, tests: go test ./services ./controllers ./routes -run 'TestDomainManagement|TestDomainVercel|TestManagement' -count=1 → ok  	github.com/osmansam/autotableGo/routes	0.266s)
 
 Task 6: Ruling: add expected stable-ID headers to runtime backend data requests and compare them after URL scope resolution — stable DB ownership alone cannot prevent a slug rename/reuse between resolver and data fetch — cost if wrong: a request racing a slug change fails closed and must retry; headers must never grant or override authorization.
-Task 6: project template claim/primary/job exclusion regression is grouped with Task 9 explicit legacy-template retirement, where the template migration boundary is implemented — source/target Project structs already use explicit fresh fields — cost if wrong: Task 6 alone does not prove template migration behavior.
+Task 6: Ruling: project template claim/primary/job exclusion regression is grouped with Task 9 explicit legacy-template retirement, where the template migration boundary is implemented — source/target Project structs already use explicit fresh fields — cost if wrong: Task 6 alone does not prove template migration behavior.
 Task 6 progress: private runtime auth, primary linearizable hostname/project/tenant reads, live mapping tests, generic deletion hook, and invalid-policy read/cleanup preservation GREEN; startup wired default off. Final durability check and bounded removal-error visibility remain before task completion.
 
 Task 6 verification: runtime and generic deletion integration GREEN; explicit majority guard/transaction test observed RED with w:1 client then GREEN; removal permanent failures and attempt cap GREEN; verified active sites retain routing on provider inspection/credential outages; full website baseline 390 files / 3292 tests PASS with loopback access, Tenant Panel baseline 192 files / 1114 tests PASS. Initial sandbox website baseline was superseded after confirming loopback restriction and safely stopping only its task-log-owning processes.
@@ -107,7 +123,7 @@ Task 6: complete (commits 55558f3..2f88b8e, tests: go test ./... → ok  	github
 
 Task 7: Ruling: native HTML and canonical metadata use a live dynamic shell with no-store; domain mutations require no separate HTML cache invalidation job. Existing publication data-tag invalidation and trusted prewarming remain — removes the obsolete ISR-domain-refresh dependency while retaining fresh routing — cost if wrong: a deployment/CDN overriding no-store could retain old HTML, so production-build/cache revocation tests remain mandatory in Task 10.
 Task 7: Ruling: exact maintenance/cache-coordination endpoints retain their own independent secret authentication and bypass customer-host resolution; explicit native snapshots scope their project work — internal fan-out targets use deployment origins rather than customer domains — cost if wrong: each such endpoint must keep its existing authentication and must never render customer content or accept application credentials as maintenance authority.
-Task 7: native feature flag is a build/deploy setting, also exposing only its boolean for browser API selection; a fresh native build is required at cutover — existing legacy ISR artifacts cannot be assumed safe to repurpose by changing runtime environment alone — cost if wrong: cutover without rebuilding is unsupported and blocked by the runbook acceptance gate.
+Task 7: Ruling: native feature flag is a build/deploy setting, also exposing only its boolean for browser API selection; a fresh native build is required at cutover — existing legacy ISR artifacts cannot be assumed safe to repurpose by changing runtime environment alone — cost if wrong: cutover without rebuilding is unsupported and blocked by the runbook acceptance gate.
 Task 7 verification: website commit 9e54ad8 (base 97685f34), task-only three-way staging of two initially dirty files; independently verified original edits remain exactly preserved. Focused native tests 37 PASS, broad suite 395 files / 3327 tests PASS plus newly added request-context tests PASS; type-check PASS; production build (legacy default flag) PASS. Native production build/gate evidence remains Task 10.
 Task 7: complete (commits 2f88b8e..73fd7b9, tests: npm --prefix ../ozmishow-nextjs test -- tests/native-domain-routing.test.ts tests/domain-routing-context.test.ts tests/domain-routing-middleware.test.ts tests/native-request-domain-context.test.ts tests/native-admin-scope.test.ts tests/native-published-cache-isolation.test.ts →    Duration  1.57s (transform 339ms, setup 431ms, import 473ms, tests 57ms, environment 1.43s))
 
@@ -163,3 +179,22 @@ Final fix10 PARTIAL GREEN: actual negative load harness produced0exit with5fast 
 Final fix11 GREEN: unrelated10001-row outbox inventory regression observed RED→GREEN; fencing streams500-record batches and checks complete cursor errors before advancing authority. Status defaults to paginated unsettled evidence, supports bounded --page/--limit/--include-history and totals/hasMore; complete history pagination and exactpendingIDs amid10001settled rows GREEN. Added scoped indexes for bounded reads. The first history fixture collided with its unique job/lease index before reaching Status; corrected fixture and explicitly reproduced the original Status failure using a read-only Go compiler overlay, then verified the fixed function. No worktree rollback/review duplication.
 Final fix12 GREEN: removal of final page2row hid remaining domains (observed RED); page clamps to remaining result pages after backend totals update.21focused UI/API tests GREEN. Full suite pending.
 All accepted review code fixes implemented; fresh full suites and production gate/load/baseline verification begin. The default-topology performance release blocker remains unresolved and must not be reported as PASS. No second review will be requested.
+
+Final fix pass commits: backend6d629a5, websitec32e4aa, panelfb95483. Backend complete Go suite PASS; complete owned replica-set suite PASS across six packages. Panel194files/1142tests PASS, build PASS, lint ratchet PASS. Website typecheck PASS and lint PASS (660existing warnings) after correcting two new test local variable names. HTTP benchmark tests3/3 PASS with loopback enabled; initial sandbox PermissionError was not a code failure.
+Final verification: current dirty website suite403files/3386tests has2editor-panel failures from unrelated in-progress component-library additions (expected groups/order/search no longer match); focused reproduction confirms same2failures. No domain implementation touches that library. Committed clean archive full suite running to establish the feature independently, leaving user's changes untouched. Original delivery-page and admin-backend user edits independently reconstructed exactly from baseline + committed feature.
+
+Final committed website archive suite PASS393files/3309tests. First clean native acceptance production build PASS but startup correctly rejects missing ADMIN_SESSION_SECRET; prior dirty-checkout run had implicitly supplied it. Launcher now generates an independent random fixture-only admin secret, like the legacy runner. This failed startup is invalid acceptance/performance evidence; rerun required.
+
+Clean production acceptance reproduced a timing-fixture failure at automatic activation: third fixed +1minute tick can precede the durable next check by positive exponential-backoff jitter. Production schedule remains correct; fixture now reads the earliest queued dueAt and advances its owned synthetic clock to that time, preserving real queue/backoff behavior. No production jitter/scheduling policy weakened. Failed run retained at acceptance-7mt100ds; rerun required.
+
+Final clean production acceptance GREEN49/49checks after fixture-only secret/scheduled-time corrections. Includes actual same-origin browser data, caller credential stripping, deactivated public API denial, reused slug cache isolation and stale stable-ID409. Real owned Mongo suspension still fails closed; assets remain200; recovery PASS. Artifact acceptance-3yr6hil7; timed five-minute workload in progress, no performance claim yet.
+
+Final: fixed Important1–9 plus regraded11–12 — recorded focused reproductions RED→GREEN above; full Go suite PASS, replica-set suite all six packages PASS, committed website3309/3309tests PASS, panel1142/1142tests PASS. Final Important10 timing/health regressions8/8website+3/3Python PASS;49/49clean production checks PASS; full healthy load evidence pending. No additional reviewer/fix pass.
+
+Final fix10 GREEN: fresh complete native production workload healthy=true, all controls200,15000/15000pages plus1500/1500resolvercalls,16500/16500expectedlookups; independent TTFB/full-response fields retained. Budget still correctly FAILS: resolverp95=444.8,p99=451.4ms; warm pageTTFBp95=461.8/fullp95=464.3ms.83419DBreads=82500resolver+919datascope. Exit2 is latency release blocker, not a suite health failure or rollout approval. Sanitized final artifacts committed next; sequential baseline comparisons pending.
+
+Final exact pre-feature legacy baseline97685f34 GREEN: healthy=true,200cold/3000warm,50rps/60s,zeroerrors. Warm TTFBp95=8.56/fullp95=8.57ms.200coldTTFBp95=12.80/fullp95=12.81ms. Separate current committed feature-off shared dynamic shell build/load in progress.
+
+Final feature-off shared-dynamic-shell baselinec32e4aa GREEN: healthy=true,200cold/3000warm,50rps/60s,zeroerrors. Warm TTFBp95=11.33/fullp95=12.22ms. Both exactlegacy and featureoff are explicitly shorter samples than native300s; final JSON retains all p50/p95/p99 distributions and counters.
+Final review fix pass COMPLETE. All12accepted issues have observed focused RED→GREEN and complete suites green on committed feature source. Production acceptance49/49, Mongooutage/recovery, and full load health PASS; the latency budget is still a release-blocking FAIL. No second review. Pending-DNS wording remains the sole deferred minor. ActualCDN, production-equivalent replica topology/failover and live Vercel certificate visibility remain unverified rollout gates. Native flags remain default off; no production authority/provider/DNS/credential/billing changes performed.
+Preserved branches: backendde619f3, websitec32e4aa, panelfb95483, each codex/native-project-domains. Original backend feature checkout and frontend unrelated work remain separate. Final evidence/dispositions docs commit follows.
