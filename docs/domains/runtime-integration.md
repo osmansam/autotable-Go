@@ -12,6 +12,7 @@ Website server configuration:
 | `AUTOTABLE_DOMAIN_TARGET_ID` | Deployment target ID bound to the runtime credential. |
 | `AUTOTABLE_DOMAIN_RUNTIME_TOKEN` | Server-only resolver credential, at least 32 characters, configured in AutoTable's runtime-credential binding. |
 | `AUTOTABLE_DOMAIN_CONTEXT_SECRET` | Separate random server-only HMAC key, at least 32 characters; middleware and rendering on the deployment must share it. |
+| `TENANT_PANEL_ORIGIN` | Exact HTTPS management-panel origin, with no path/query/credentials. Native website admin links to its Domains page using stable selection hints and requires an independent management sign-in. |
 
 The middleware makes one uncached resolver request per customer page/API request, with a one-second timeout and no retry. Platform hosts use a project snapshot and must appear in that snapshot's platform-host list. Custom hosts require an exact active claim. Unknown/inactive hosts return an uncached 404; resolver/configuration failures return an uncached 503. Incoming delivery/context headers are stripped, then a short-lived host-bound signed context is passed only to server rendering. Metadata and rendering verify this context rather than making another resolver request.
 
