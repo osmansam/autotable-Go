@@ -11,6 +11,7 @@ import (
 
 	"github.com/osmansam/autotableGo/internal/testmongo"
 	"github.com/osmansam/autotableGo/models"
+	"github.com/osmansam/autotableGo/observability"
 	"github.com/osmansam/autotableGo/repositories"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -23,6 +24,8 @@ type domainWorkerProvider struct {
 	detachStarted chan struct{}
 	detachRelease chan struct{}
 	inspectError  error
+	attachError   error
+	attachCalls   int
 	detachError   error
 }
 
@@ -37,6 +40,10 @@ func (p *domainWorkerProvider) state() models.ProviderDomainState {
 func (p *domainWorkerProvider) Attach(context.Context, models.DomainDeploymentTarget, string) (models.ProviderDomainState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.attachCalls++
+	if p.attachError != nil {
+		return p.state(), p.attachError
+	}
 	p.attached = true
 	return p.state(), nil
 }
@@ -428,5 +435,65 @@ func TestDomainReservationExpiryRace(t *testing.T) {
 	}
 	if got.Status != "active" && got.Status != "removing" {
 		t.Fatalf("race left an invalid state: %+v", got)
+	}
+}
+
+func TestDomainAutomaticRetryAfterRejectedAttach(t *testing.T) {
+	f, r, scope, d, p, _, w := domainWorkerFixture(t)
+	p.attachError = &DomainProviderError{Code: "provider_rate_limited", RetryAfter: time.Second}
+	if _, err := w.ProcessNext(f.Ctx, "initial", d.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := r.Get(f.Ctx, scope, d.ID)
+	if err != nil || pending.NextCheckAt == nil || pending.OperationState == "quarantined" {
+		t.Fatalf("known rejection not retryable: %+v %v", pending, err)
+	}
+	p.attachError = nil
+	if _, err = w.ProcessNext(f.Ctx, "retry", *pending.NextCheckAt); err != nil {
+		t.Fatal(err)
+	}
+	active, err := r.Get(f.Ctx, scope, d.ID)
+	if err != nil || active.Status != "active" || p.attachCalls != 2 {
+		t.Fatalf("automatic retry failed: status=%s attachCalls=%d err=%v", active.Status, p.attachCalls, err)
+	}
+}
+
+func TestDomainWorkerMetricsCountRecoveredAmbiguity(t *testing.T) {
+	f, r, _, d, _, _, w := domainWorkerFixture(t)
+	count := func() float64 {
+		families, err := observability.Registry.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, family := range families {
+			if family.GetName() != "domain_jobs_total" {
+				continue
+			}
+			for _, metric := range family.Metric {
+				labels := map[string]string{}
+				for _, label := range metric.Label {
+					labels[label.GetName()] = label.GetValue()
+				}
+				if labels["kind"] == "connect" && labels["outcome"] == "quarantined" {
+					return metric.Counter.GetValue()
+				}
+			}
+		}
+		return 0
+	}
+	job, err := r.LeaseNext(f.Ctx, "crashed", d.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.RecordDispatch(f.Ctx, models.DomainOperationInput{Job: *job, Kind: "attach", Now: d.CreatedAt, MaxConcurrent: 4, TargetBinding: models.DomainTargetBinding(w.config.Targets[0])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := count()
+	if _, err = w.ProcessNext(f.Ctx, "replacement", d.CreatedAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if after := count(); after != before+1 {
+		t.Fatalf("recovered ambiguous mutation not counted: before=%v after=%v", before, after)
 	}
 }

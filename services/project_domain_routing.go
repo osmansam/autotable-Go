@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/osmansam/autotableGo/models"
@@ -77,7 +78,8 @@ func (s *DomainRoutingService) Authenticate(token string) (models.DomainRuntimeP
 // Linearizable single-document reads on the primary prevent a former primary
 // or stale secondary from authorizing a revoked hostname/project. The request
 // deadline bounds the majority confirmation needed during a partition.
-func (s *DomainRoutingService) currentCollection(name string) *mongo.Collection {
+func (s *DomainRoutingService) currentCollection(ctx context.Context, name string) *mongo.Collection {
+	countDomainQuery(ctx)
 	return s.repo.Database().Collection(name, options.Collection().SetReadPreference(readpref.Primary()).SetReadConcern(readconcern.Linearizable()))
 }
 func nativeDomainReadyFilter() bson.M {
@@ -88,7 +90,7 @@ func (s *DomainRoutingService) authority(ctx context.Context, p models.DomainRun
 		return ErrDomainUnavailable
 	}
 	var row models.DomainAuthority
-	if err := s.currentCollection("project_domain_authorities").FindOne(ctx, bson.M{"_id": p.TargetID}).Decode(&row); err != nil {
+	if err := s.currentCollection(ctx, "project_domain_authorities").FindOne(ctx, bson.M{"_id": p.TargetID}).Decode(&row); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return ErrDomainUnavailable
 		}
@@ -108,7 +110,7 @@ func (s *DomainRoutingService) authority(ctx context.Context, p models.DomainRun
 	}
 	return nil
 }
-func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p models.DomainRuntimePrincipal, hostname string) (*models.DomainRouting, error) {
+func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p models.DomainRuntimePrincipal, hostname string) (result *models.DomainRouting, resolveErr error) {
 	if !s.allowed(p) {
 		return nil, ErrDomainRuntimeUnauthorized
 	}
@@ -116,6 +118,30 @@ func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p model
 	if err != nil {
 		return nil, repositories.ErrDomainNotFound
 	}
+	// Every trusted platform base is resolved from the current project slug.
+	// These names cannot be reserved as customer claims.
+	for _, target := range s.config.Targets {
+		if target.ID != p.TargetID {
+			continue
+		}
+		for _, base := range target.BaseDomains {
+			if strings.HasSuffix(host, "."+base) {
+				slug := strings.TrimSuffix(host, "."+base)
+				if !runtimeProjectLabel.MatchString(slug) {
+					return nil, repositories.ErrDomainNotFound
+				}
+				result, err := s.ResolveProjectDomainRouting(ctx, p, slug)
+				if err != nil {
+					return nil, err
+				}
+				result.Hostname = host
+				return result, nil
+			}
+		}
+	}
+	queries := 0
+	ctx = context.WithValue(ctx, domainQueryCountKey{}, &queries)
+	defer func(start time.Time) { recordDomainRouting("resolve", queries, resolveErr, start) }(time.Now())
 	ctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 	defer cancel()
 	if err = s.authority(ctx, p); err != nil {
@@ -126,14 +152,14 @@ func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p model
 	f["tenantId"] = p.TenantID
 	f["deploymentTargetId"] = p.TargetID
 	var d models.ProjectDomain
-	if err = s.currentCollection("project_domains").FindOne(ctx, f).Decode(&d); err != nil {
+	if err = s.currentCollection(ctx, "project_domains").FindOne(ctx, f).Decode(&d); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, repositories.ErrDomainNotFound
 		}
 		return nil, err
 	}
 	var project models.Project
-	if err = s.currentCollection("projects").FindOne(ctx, bson.M{"_id": d.ProjectID, "tenantId": p.TenantID, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}}).Decode(&project); err != nil {
+	if err = s.currentCollection(ctx, "projects").FindOne(ctx, bson.M{"_id": d.ProjectID, "tenantId": p.TenantID, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}}).Decode(&project); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, repositories.ErrDomainNotFound
 		}
@@ -141,13 +167,16 @@ func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p model
 	}
 	return s.routing(ctx, p, project, host)
 }
-func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, p models.DomainRuntimePrincipal, slug string) (*models.DomainRouting, error) {
+func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, p models.DomainRuntimePrincipal, slug string) (result *models.DomainRouting, resolveErr error) {
 	if !s.allowed(p) {
 		return nil, ErrDomainRuntimeUnauthorized
 	}
 	if !runtimeProjectLabel.MatchString(slug) {
 		return nil, repositories.ErrDomainNotFound
 	}
+	queries := 0
+	ctx = context.WithValue(ctx, domainQueryCountKey{}, &queries)
+	defer func(start time.Time) { recordDomainRouting("project", queries, resolveErr, start) }(time.Now())
 	ctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 	defer cancel()
 	if err := s.authority(ctx, p); err != nil {
@@ -157,12 +186,13 @@ func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, 
 	// A platform slug is not an identity if legacy data contains competing
 	// active projects. Never choose an arbitrary one for a public hostname.
 	var project models.Project
-	if err := s.currentCollection("projects").FindOne(ctx, filter).Decode(&project); err != nil {
+	if err := s.currentCollection(ctx, "projects").FindOne(ctx, filter).Decode(&project); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, repositories.ErrDomainNotFound
 		}
 		return nil, err
 	}
+	countDomainQuery(ctx)
 	n, err := s.repo.Database().Collection("projects", options.Collection().SetReadPreference(readpref.Primary())).CountDocuments(ctx, filter, options.Count().SetLimit(2))
 	if err != nil {
 		return nil, err
@@ -174,7 +204,7 @@ func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, 
 }
 func (s *DomainRoutingService) routing(ctx context.Context, p models.DomainRuntimePrincipal, project models.Project, host string) (*models.DomainRouting, error) {
 	var tenant models.Tenant
-	if err := s.currentCollection("tenants").FindOne(ctx, bson.M{"_id": p.TenantID, "isActive": true}).Decode(&tenant); err != nil {
+	if err := s.currentCollection(ctx, "tenants").FindOne(ctx, bson.M{"_id": p.TenantID, "isActive": true}).Decode(&tenant); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, repositories.ErrDomainNotFound
 		}
@@ -200,7 +230,8 @@ func (s *DomainRoutingService) routing(ctx context.Context, p models.DomainRunti
 	f["deploymentTargetId"] = p.TargetID
 	// Aliases are metadata, not an authorization cache. The exact incoming
 	// claim was already checked using a primary linearizable read above.
-	cur, err := s.repo.Database().Collection("project_domains", options.Collection().SetReadPreference(readpref.Primary())).Find(ctx, f, options.Find().SetProjection(bson.M{"_id": 1, "hostname": 1}).SetLimit(1000))
+	countDomainQuery(ctx)
+	cur, err := s.repo.Database().Collection("project_domains", options.Collection().SetReadPreference(readpref.Primary())).Find(ctx, f, options.Find().SetProjection(bson.M{"_id": 1, "hostname": 1}).SetLimit(1000).SetBatchSize(1000))
 	if err != nil {
 		return nil, err
 	}

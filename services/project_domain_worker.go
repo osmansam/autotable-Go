@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/osmansam/autotableGo/models"
+	"github.com/osmansam/autotableGo/observability"
 	"github.com/osmansam/autotableGo/repositories"
 )
 
@@ -27,7 +28,7 @@ func NewProjectDomainWorker(repo *repositories.ProjectDomainRepository, provider
 	if dns == nil {
 		dns = net.DefaultResolver
 	}
-	return &ProjectDomainWorker{repo: repo, provider: provider, dns: dns, config: config}
+	return &ProjectDomainWorker{repo: repo, provider: measuredDomainProvider{provider}, dns: dns, config: config}
 }
 func (w *ProjectDomainWorker) target(d models.ProjectDomain) (models.DomainDeploymentTarget, bool) {
 	for _, target := range w.config.Targets {
@@ -85,10 +86,14 @@ func (w *ProjectDomainWorker) ProcessNext(ctx context.Context, workerID string, 
 	if err != nil {
 		return true, err
 	}
+	jobOutcome := "success"
+	defer func() { observability.RecordDomainJob(j.Kind, jobOutcome, now.Sub(j.DueAt)) }()
+
 	if d.Version != j.Version {
 		return true, w.repo.FinishJob(ctx, *j, "obsolete")
 	}
 	if d.OperationState == "quarantined" || d.OperationState == "reconciling" {
+		jobOutcome = "quarantined"
 		return true, w.repo.FinishJob(ctx, *j, "quarantined")
 	}
 	open, err := w.repo.PendingDomainOperations(ctx, d.ID)
@@ -96,6 +101,7 @@ func (w *ProjectDomainWorker) ProcessNext(ctx context.Context, workerID string, 
 		return true, err
 	}
 	if open > 0 {
+		jobOutcome = "quarantined"
 		return true, w.repo.QuarantineJob(ctx, *j, clock())
 	}
 	if w.config.WritePolicyInvalid && j.Kind != "remove" {
@@ -159,6 +165,11 @@ func (w *ProjectDomainWorker) ProcessNext(ctx context.Context, workerID string, 
 	} else {
 		err = w.check(workCtx, *j, *d, target, clock)
 	}
+	if errors.Is(err, repositories.ErrDomainQuarantined) {
+		jobOutcome = "quarantined"
+	} else if err != nil {
+		jobOutcome = "failed"
+	}
 	if errors.Is(err, repositories.ErrDomainVersion) || errors.Is(err, repositories.ErrDomainNotFound) || errors.Is(err, repositories.ErrDomainQuarantined) {
 		return true, nil
 	}
@@ -199,7 +210,7 @@ func randomDomainCheckSample() int {
 func (w *ProjectDomainWorker) check(ctx context.Context, j models.DomainJob, d models.ProjectDomain, target models.DomainDeploymentTarget, now func() time.Time) error {
 	var state models.ProviderDomainState
 	var err error
-	if j.Kind == "connect" && d.AttachmentProvenance == "" {
+	if d.AttachmentProvenance == "" && (j.Kind == "connect" || j.Kind == "check") {
 		err = w.mutation(ctx, j, target, "attach", now, func() error { state, err = w.provider.Attach(ctx, target, d.Hostname); return err })
 		if err != nil {
 			return w.finishCheck(ctx, j, d, state, d.Ownership, now(), err)
@@ -270,7 +281,17 @@ func (w *ProjectDomainWorker) finishCheck(ctx context.Context, j models.DomainJo
 			}
 		}
 	}
-	return w.repo.FinishCheck(ctx, result)
+	if err := w.repo.FinishCheck(ctx, result); err != nil {
+		return err
+	}
+	outcome := "pending"
+	if result.Permanent {
+		outcome = "failed"
+	} else if result.FailureCode == "" && result.State.Attached && result.Ownership.Status == models.DomainReady && result.State.Ownership.Status == models.DomainReady && result.State.DNS.Status == models.DomainReady && result.State.TLS.Status == models.DomainReady && result.State.Routing.Status == models.DomainReady {
+		outcome = "active"
+	}
+	observability.RecordDomainVerification(outcome)
+	return nil
 }
 func (w *ProjectDomainWorker) remove(ctx context.Context, j models.DomainJob, d models.ProjectDomain, target models.DomainDeploymentTarget, now func() time.Time) error {
 	state, err := w.provider.Inspect(ctx, target, d.Hostname)

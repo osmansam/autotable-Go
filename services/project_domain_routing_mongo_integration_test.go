@@ -78,3 +78,24 @@ func TestDomainProjectLifecycleDeletionPreservesCleanupAfterProjectIsGone(t *tes
 		t.Fatalf("durable deletion audit missing: %d %v", n, err)
 	}
 }
+
+func TestDomainRuntimeResolvesEveryTrustedPlatformBase(t *testing.T) {
+	f, r, scope, _, _, _, w := domainWorkerFixture(t)
+	w.config.Targets[0].BaseDomains = []string{"platform.example.com", "secondary.example.com"}
+	_, err := f.DB.Collection("project_domain_authorities").UpdateOne(f.Ctx, bson.M{"_id": "shared"}, bson.M{"$set": bson.M{"bindingHash": models.DomainTargetBinding(w.config.Targets[0])}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.config.RuntimeCredentials = []models.DomainRuntimeCredential{{ID: "runtime", TargetID: "shared", TenantID: scope.TenantID, TokenEnv: "TEST_RUNTIME"}}
+	router := NewDomainRoutingService(r, w.config)
+	p := models.DomainRuntimePrincipal{TenantID: scope.TenantID, TargetID: "shared"}
+	for _, host := range []string{"project.platform.example.com", "project.secondary.example.com"} {
+		got, err := router.ResolveDomainRouting(f.Ctx, p, host)
+		if err != nil || got.Hostname != host || got.ProjectID != scope.ProjectID {
+			t.Fatalf("platform %s: %+v %v", host, got, err)
+		}
+	}
+	if _, err = router.ResolveDomainRouting(f.Ctx, p, "nested.project.secondary.example.com"); !errors.Is(err, repositories.ErrDomainNotFound) {
+		t.Fatalf("invalid platform label: %v", err)
+	}
+}
