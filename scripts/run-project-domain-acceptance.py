@@ -47,7 +47,7 @@ try:
     wait_until(lambda: (artifact / "fixture.json").is_file(), fixture)
     info = json.loads((artifact / "fixture.json").read_text())
     wait_until(lambda: urllib.request.urlopen(urllib.request.Request(info["apiOrigin"] + "/__fixture/info", headers={"Authorization": "Bearer " + secret}), timeout=1).status == 200, fixture)
-    env.update(PROJECT_DOMAINS_NATIVE="true", AUTOTABLE_DOMAIN_TENANT_ID=info["tenantId"],
+    env.update(ADMIN_SESSION_SECRET=secrets.token_hex(32), PROJECT_DOMAINS_NATIVE="true", AUTOTABLE_DOMAIN_TENANT_ID=info["tenantId"],
                AUTOTABLE_DOMAIN_TARGET_ID="fixture", AUTOTABLE_DOMAIN_RUNTIME_TOKEN=secret,
                AUTOTABLE_DOMAIN_CONTEXT_SECRET=context_secret,
                NEXT_PUBLIC_BACKEND_URL=info["apiOrigin"] + "/api/v1/fixture",

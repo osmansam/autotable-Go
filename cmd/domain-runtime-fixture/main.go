@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -248,8 +249,22 @@ func main() {
 			p.tls = input.Enabled
 			p.mu.Unlock()
 		case "worker":
-			clockOffset += time.Minute
-			_, err = worker.ProcessNext(c.UserContext(), "acceptance", time.Now().Add(clockOffset))
+			// Advance the owned synthetic clock to the durable next due time.
+			// A fixed minute can miss the positive jitter on a one-minute retry.
+			var next models.DomainJob
+			err = db.Collection("project_domain_jobs").FindOne(c.UserContext(), bson.M{"status": "queued"}, options.FindOne().SetSort(bson.D{{Key: "dueAt", Value: 1}})).Decode(&next)
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				err = nil
+				break
+			}
+			if err == nil {
+				processAt := time.Now().Add(clockOffset)
+				if next.DueAt.After(processAt) {
+					processAt = next.DueAt.Add(time.Millisecond)
+				}
+				clockOffset = time.Until(processAt)
+				_, err = worker.ProcessNext(c.UserContext(), "acceptance", processAt)
+			}
 		default:
 			return c.SendStatus(400)
 		}
