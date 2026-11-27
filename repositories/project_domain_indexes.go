@@ -17,6 +17,12 @@ func NewProjectDomainRepository(db *mongo.Database) *ProjectDomainRepository {
 func (r *ProjectDomainRepository) Database() *mongo.Database { return r.db }
 func (r *ProjectDomainRepository) EnsureIndexes(ctx context.Context) error {
 	indexes := map[string][]mongo.IndexModel{
+		"project_domain_authorities": {
+			{Keys: bson.D{{Key: "providerTargetKey", Value: 1}}, Options: options.Index().SetUnique(true).SetPartialFilterExpression(bson.M{"providerTargetKey": bson.M{"$type": "string"}})},
+			{Keys: bson.D{{Key: "sources.schemaId", Value: 1}}},
+			{Keys: bson.D{{Key: "credentialIds", Value: 1}}},
+		},
+		"project_domain_legacy_operations": {{Keys: bson.D{{Key: "targetId", Value: 1}, {Key: "outcome", Value: 1}}}},
 		"project_domains": {
 			{Keys: bson.D{{Key: "hostname", Value: 1}}, Options: options.Index().SetUnique(true)},
 			{Keys: bson.D{{Key: "tenantId", Value: 1}, {Key: "projectId", Value: 1}, {Key: "status", Value: 1}}},

@@ -61,4 +61,4 @@ done
 if [[ "$collaboration_mongo_ready" != true ]]; then cat "$collaboration_mongo_dir/mongod.log" >&2; exit 1; fi
 "$collaboration_mongod_bin" --version | head -1
 export AUTOTABLE_COLLABORATION_MONGO_URI="mongodb://127.0.0.1:$collaboration_mongo_port/?replicaSet=collaboration-integration"
-go test -tags=integration ./repositories ./services ./controllers ./routes -run '^TestDomain' -count=1 -v "$@"
+go test -tags=integration ./repositories ./services ./controllers ./routes ./internal/domainmigration ./cmd/autotable-domains -run '^TestDomain' -count=1 -v "$@"

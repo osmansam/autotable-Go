@@ -17,14 +17,18 @@ func (r *ProjectDomainRepository) Reserve(ctx context.Context, in models.DomainR
 	// BSON timestamps have millisecond precision. Return the exact persisted
 	// deadline so consumers can compare it across requests without false drift.
 	in.Now = in.Now.UTC().Truncate(time.Millisecond)
-	if in.Hostname == "" || in.Hostname != strings.ToLower(in.Hostname) || in.TargetID == "" || in.ActorID.IsZero() || in.Challenge.Value == "" || in.Now.IsZero() || in.Policy.ReservationLifetime <= 0 {
+	if in.Hostname == "" || in.Hostname != strings.ToLower(in.Hostname) || in.TargetID == "" || (in.ActorID.IsZero() && strings.TrimSpace(in.Operator) == "") || in.Challenge.Value == "" || in.Now.IsZero() || in.Policy.ReservationLifetime <= 0 {
 		return nil, ErrDomainBusy
 	}
 	obs := models.DomainObservation{Status: models.DomainPending}
 	d := &models.ProjectDomain{ID: primitive.NewObjectID(), TenantID: in.Scope.TenantID, ProjectID: in.Scope.ProjectID, Hostname: in.Hostname, DeploymentTargetID: in.TargetID, Status: "pending", OperationState: "queued", Version: 1, Ownership: obs, ProviderOwnership: obs, DNS: obs, TLS: obs, Routing: obs, Challenge: in.Challenge, DNSRecords: []models.DomainDNSRecord{}, CreatedAt: in.Now, UpdatedAt: in.Now, AutoCheckDeadline: in.Now.Add(in.Policy.AutoCheckWindow), ReservationExpiresAt: in.Now.Add(in.Policy.ReservationLifetime)}
 	d.Challenge.Type = "TXT"
+	d.RecoveryID = in.RecoveryID
 	d.Challenge.Name = "_autotable-verification." + d.Hostname
 	err := r.withDomainTransaction(ctx, in.Scope, func(sc mongo.SessionContext) error {
+		if _, err := r.LockDomainAuthority(sc, in.TargetID, in.TargetBinding, "native"); err != nil {
+			return err
+		}
 		if err := r.guardProject(sc, in.Scope, true); err != nil {
 			return err
 		}
@@ -40,7 +44,7 @@ func (r *ProjectDomainRepository) Reserve(ctx context.Context, in models.DomainR
 		if err := r.queueDomainJob(sc, *d, "connect", in.Now); err != nil {
 			return err
 		}
-		return r.domainAudit(sc, *d, in.ActorID, "add", in.Now)
+		return r.domainAudit(sc, *d, in.ActorID, "add", in.Now, in.Operator)
 	})
 	if mongo.IsDuplicateKeyError(err) {
 		err = ErrDomainConflict
@@ -93,8 +97,20 @@ func (r *ProjectDomainRepository) List(ctx context.Context, scope models.DomainS
 	}
 	return result, nil
 }
-func (r *ProjectDomainRepository) domainAudit(ctx context.Context, d models.ProjectDomain, actor primitive.ObjectID, operation string, now time.Time) error {
-	_, err := r.db.Collection("project_domain_events").InsertOne(ctx, bson.M{"_id": primitive.NewObjectID(), "tenantId": d.TenantID, "projectId": d.ProjectID, "domainId": d.ID, "actorId": actor, "hostname": d.Hostname, "operation": operation, "at": now, "status": d.Status})
+func (r *ProjectDomainRepository) domainAudit(ctx context.Context, d models.ProjectDomain, actor primitive.ObjectID, operation string, now time.Time, operator ...string) error {
+	actorType := "management_user"
+	if actor.IsZero() {
+		actorType = "system"
+	}
+	event := bson.M{"_id": primitive.NewObjectID(), "tenantId": d.TenantID, "projectId": d.ProjectID, "domainId": d.ID, "actorId": actor, "actorType": actorType, "hostname": d.Hostname, "operation": operation, "at": now, "status": d.Status}
+	if !d.RecoveryID.IsZero() {
+		event["recoveryId"] = d.RecoveryID
+	}
+	if len(operator) > 0 && operator[0] != "" {
+		event["actorType"] = "operator"
+		event["operator"] = operator[0]
+	}
+	_, err := r.db.Collection("project_domain_events").InsertOne(ctx, event)
 	return err
 }
 func (r *ProjectDomainRepository) mutate(ctx context.Context, in models.DomainMutationInput, kind string) (*models.ProjectDomain, error) {
@@ -104,11 +120,17 @@ func (r *ProjectDomainRepository) mutate(ctx context.Context, in models.DomainMu
 		if err != nil {
 			return err
 		}
+		if _, err = r.LockDomainAuthority(sc, d.DeploymentTargetID, in.TargetBinding, "native"); err != nil {
+			return err
+		}
 		if in.ExpectedVersion != 0 && d.Version != in.ExpectedVersion {
 			return ErrDomainVersion
 		}
 		if d.OperationState == "quarantined" || d.OperationState == "reconciling" {
 			return ErrDomainQuarantined
+		}
+		if in.RecoveryOnly && (kind != "remove" || d.Imported || d.Ownership.Status == models.DomainReady || d.Status == "active" || in.Now.Before(d.ReservationExpiresAt)) {
+			return ErrDomainConflict
 		}
 		if err = r.guardProject(sc, in.Scope, kind != "remove"); err != nil {
 			return err

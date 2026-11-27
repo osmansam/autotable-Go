@@ -66,6 +66,11 @@ type ProjectDomain struct {
 	LastErrorCode        string             `bson:"lastErrorCode,omitempty" json:"lastErrorCode,omitempty"`
 	LastErrorMessage     string             `bson:"lastErrorMessage,omitempty" json:"error,omitempty"`
 	Imported             bool               `bson:"imported,omitempty" json:"-"`
+	MigrationSourceID    primitive.ObjectID `bson:"migrationSourceId,omitempty" json:"-"`
+	MigrationRecordID    primitive.ObjectID `bson:"migrationRecordId,omitempty" json:"-"`
+	MigrationPrimary     bool               `bson:"migrationPrimary,omitempty" json:"-"`
+	ReconciledGeneration int64              `bson:"reconciledGeneration,omitempty" json:"-"`
+	RecoveryID           primitive.ObjectID `bson:"recoveryId,omitempty" json:"-"`
 	LastManualCheckAt    *time.Time         `bson:"lastManualCheckAt,omitempty" json:"-"`
 }
 
@@ -135,14 +140,17 @@ type DomainPage struct {
 }
 
 type DomainReservationInput struct {
-	Scope     DomainScope
-	Hostname  string
-	ActorID   primitive.ObjectID
-	TargetID  string
-	Now       time.Time
-	Policy    DomainPolicy
-	Allowance DomainAllowance
-	Challenge DomainDNSRecord
+	Operator      string
+	Scope         DomainScope
+	Hostname      string
+	ActorID       primitive.ObjectID
+	TargetID      string
+	TargetBinding string
+	RecoveryID    primitive.ObjectID
+	Now           time.Time
+	Policy        DomainPolicy
+	Allowance     DomainAllowance
+	Challenge     DomainDNSRecord
 }
 type DomainMutationInput struct {
 	Scope           DomainScope
@@ -151,6 +159,8 @@ type DomainMutationInput struct {
 	ExpectedVersion int64
 	Now             time.Time
 	Policy          DomainPolicy
+	TargetBinding   string
+	RecoveryOnly    bool
 }
 type DomainJob struct {
 	ID         primitive.ObjectID `bson:"_id"`
@@ -169,26 +179,32 @@ type DomainJob struct {
 	Manual     bool               `bson:"manual,omitempty"`
 }
 type DomainOperation struct {
-	ID             primitive.ObjectID `bson:"_id"`
-	DomainID       primitive.ObjectID `bson:"domainId"`
-	JobID          primitive.ObjectID `bson:"jobId"`
-	LeaseID        primitive.ObjectID `bson:"leaseId"`
-	TenantID       primitive.ObjectID `bson:"tenantId"`
-	ProjectID      primitive.ObjectID `bson:"projectId"`
-	Version        int64              `bson:"version"`
-	TargetID       string             `bson:"targetId"`
-	Hostname       string             `bson:"hostname"`
-	Kind           string             `bson:"kind"`
-	Outcome        string             `bson:"outcome"`
-	DispatchedAt   time.Time          `bson:"dispatchedAt"`
-	AcknowledgedAt *time.Time         `bson:"acknowledgedAt,omitempty"`
-	WorkerID       string             `bson:"workerId"`
+	AuthorityGeneration int64              `bson:"authorityGeneration"`
+	AuthorityRunID      primitive.ObjectID `bson:"authorityRunId,omitempty"`
+	BindingHash         string             `bson:"bindingHash"`
+	ID                  primitive.ObjectID `bson:"_id"`
+	DomainID            primitive.ObjectID `bson:"domainId"`
+	JobID               primitive.ObjectID `bson:"jobId"`
+	LeaseID             primitive.ObjectID `bson:"leaseId"`
+	TenantID            primitive.ObjectID `bson:"tenantId"`
+	ProjectID           primitive.ObjectID `bson:"projectId"`
+	Version             int64              `bson:"version"`
+	TargetID            string             `bson:"targetId"`
+	Hostname            string             `bson:"hostname"`
+	Kind                string             `bson:"kind"`
+	Outcome             string             `bson:"outcome"`
+	DispatchedAt        time.Time          `bson:"dispatchedAt"`
+	AcknowledgedAt      *time.Time         `bson:"acknowledgedAt,omitempty"`
+	WorkerID            string             `bson:"workerId"`
 }
 type DomainOperationInput struct {
-	Job           DomainJob
-	Kind          string
-	Now           time.Time
-	MaxConcurrent int
+	AuthorityRunID      primitive.ObjectID
+	Job                 DomainJob
+	Kind                string
+	Now                 time.Time
+	MaxConcurrent       int
+	TargetBinding       string
+	AuthorityGeneration int64
 }
 
 type DomainCheckResult struct {

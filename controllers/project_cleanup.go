@@ -20,6 +20,7 @@ var nativeProjectDomainLifecycle atomic.Pointer[repositories.ProjectDomainReposi
 
 func ConfigureProjectDomainLifecycle(repo *repositories.ProjectDomainRepository) {
 	nativeProjectDomainLifecycle.Store(repo)
+	repositories.ConfigureDomainAuthorityRepository(repo)
 }
 func prepareNativeProjectDomainDeletion(ctx context.Context, db *mongo.Database, tenantID, projectID primitive.ObjectID) error {
 	// Startup enables lifecycle cleanup even when new domain creation is off.

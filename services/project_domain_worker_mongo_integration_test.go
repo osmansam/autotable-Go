@@ -287,6 +287,10 @@ func domainWorkerFixture(t *testing.T) (*testmongo.Fixture, *repositories.Projec
 	_, _ = f.DB.Collection("tenants").InsertOne(f.Ctx, bson.M{"_id": s.TenantID, "isActive": true, "slug": "acme"})
 	_, _ = f.DB.Collection("projects").InsertOne(f.Ctx, bson.M{"_id": s.ProjectID, "tenantId": s.TenantID, "isActive": true, "slug": "project", "tenantSlug": "acme"})
 	policy := models.DefaultDomainPolicy()
+	config := models.ProjectDomainConfig{Enabled: true, Policy: policy, Targets: []models.DomainDeploymentTarget{{ID: "shared", Provider: "vercel", ProjectID: "prj_test", TenantIDs: []primitive.ObjectID{s.TenantID}, BaseDomains: []string{"platform.example.com"}}}}
+	if _, err := f.DB.Collection("project_domain_authorities").InsertOne(f.Ctx, bson.M{"_id": "shared", "mode": "native", "bindingHash": models.DomainTargetBinding(config.Targets[0]), "generation": int64(1)}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	d, err := r.Reserve(f.Ctx, models.DomainReservationInput{Scope: s, Hostname: "example.com", ActorID: primitive.NewObjectID(), TargetID: "shared", Now: now, Policy: policy, Allowance: models.DomainAllowance{ProjectLimit: 10, TenantLimit: 100}, Challenge: models.DomainDNSRecord{Type: "TXT", Value: "fresh-claim-proof"}})
 	if err != nil {
@@ -294,7 +298,6 @@ func domainWorkerFixture(t *testing.T) (*testmongo.Fixture, *repositories.Projec
 	}
 	p := &domainWorkerProvider{tlsReady: true}
 	dns := &domainTXT{values: []string{"fresh-claim-proof"}}
-	config := models.ProjectDomainConfig{Enabled: true, Policy: policy, Targets: []models.DomainDeploymentTarget{{ID: "shared", Provider: "vercel", ProjectID: "prj_test", TenantIDs: []primitive.ObjectID{s.TenantID}}}}
 	w := NewProjectDomainWorker(r, p, dns, config)
 	return f, r, s, d, p, dns, w
 }

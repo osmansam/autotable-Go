@@ -41,8 +41,8 @@ func (w *ProjectDomainWorker) target(d models.ProjectDomain) (models.DomainDeplo
 	}
 	return models.DomainDeploymentTarget{}, false
 }
-func (w *ProjectDomainWorker) mutation(ctx context.Context, j models.DomainJob, kind string, now func() time.Time, call func() error) error {
-	op, err := w.repo.RecordDispatch(ctx, models.DomainOperationInput{Job: j, Kind: kind, Now: now(), MaxConcurrent: w.config.Policy.ProviderConcurrency})
+func (w *ProjectDomainWorker) mutation(ctx context.Context, j models.DomainJob, target models.DomainDeploymentTarget, kind string, now func() time.Time, call func() error) error {
+	op, err := w.repo.RecordDispatch(ctx, models.DomainOperationInput{Job: j, Kind: kind, Now: now(), MaxConcurrent: w.config.Policy.ProviderConcurrency, TargetBinding: models.DomainTargetBinding(target)})
 	if err != nil {
 		return err
 	}
@@ -107,6 +107,9 @@ func (w *ProjectDomainWorker) ProcessNext(ctx context.Context, workerID string, 
 			return true, w.removalFailure(ctx, *j, clock(), &DomainProviderError{Code: "deployment_target_unavailable", Permanent: true})
 		}
 		return true, w.finishCheck(ctx, *j, *d, models.ProviderDomainState{}, d.Ownership, clock(), &DomainProviderError{Code: "deployment_target_unavailable", Permanent: true})
+	}
+	if err = w.repo.CheckDomainTarget(ctx, target, "native"); err != nil {
+		return true, w.repo.RetryJob(ctx, *j, clock().Add(time.Minute))
 	}
 	if j.Kind == "remove" && j.Attempts > w.config.Policy.MaxRemovalAttempts {
 		return true, w.removalFailure(ctx, *j, clock(), &DomainProviderError{Code: "provider_retry_exhausted", Permanent: true})
@@ -197,7 +200,7 @@ func (w *ProjectDomainWorker) check(ctx context.Context, j models.DomainJob, d m
 	var state models.ProviderDomainState
 	var err error
 	if j.Kind == "connect" && d.AttachmentProvenance == "" {
-		err = w.mutation(ctx, j, "attach", now, func() error { state, err = w.provider.Attach(ctx, target, d.Hostname); return err })
+		err = w.mutation(ctx, j, target, "attach", now, func() error { state, err = w.provider.Attach(ctx, target, d.Hostname); return err })
 		if err != nil {
 			return w.finishCheck(ctx, j, d, state, d.Ownership, now(), err)
 		}
@@ -225,11 +228,17 @@ func (w *ProjectDomainWorker) check(ctx context.Context, j models.DomainJob, d m
 		}
 	}
 	if ownership.Status == models.DomainReady && state.Attached && state.Ownership.Status != models.DomainReady {
-		err = w.mutation(ctx, j, "verify", now, func() error { _, e := w.provider.Verify(ctx, target, d.Hostname); return e })
+		err = w.mutation(ctx, j, target, "verify", now, func() error { _, e := w.provider.Verify(ctx, target, d.Hostname); return e })
 		if err != nil {
 			return w.finishCheck(ctx, j, d, state, ownership, now(), err)
 		}
 		state, err = w.provider.Inspect(ctx, target, d.Hostname)
+	}
+	if err == nil && j.Kind == "reconcile" && ownership.Status == models.DomainReady && !state.Attached && (d.AttachmentProvenance == "created" || d.AttachmentProvenance == "adopted") {
+		err = w.mutation(ctx, j, target, "attach", now, func() error { _, e := w.provider.Attach(ctx, target, d.Hostname); return e })
+		if err == nil {
+			state, err = w.provider.Inspect(ctx, target, d.Hostname)
+		}
 	}
 	return w.finishCheck(ctx, j, d, state, ownership, now(), err)
 }
@@ -272,7 +281,7 @@ func (w *ProjectDomainWorker) remove(ctx context.Context, j models.DomainJob, d 
 		if d.AttachmentProvenance != "created" && d.AttachmentProvenance != "adopted" {
 			return w.repo.QuarantineJob(ctx, j, now())
 		}
-		err = w.mutation(ctx, j, "detach", now, func() error { return w.provider.Detach(ctx, target, d.Hostname) })
+		err = w.mutation(ctx, j, target, "detach", now, func() error { return w.provider.Detach(ctx, target, d.Hostname) })
 		if err != nil {
 			if errors.Is(err, repositories.ErrDomainQuarantined) || errors.Is(err, repositories.ErrDomainVersion) {
 				return err

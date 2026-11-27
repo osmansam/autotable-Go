@@ -40,6 +40,7 @@ func TestDomainManagementHTTPQueuedStateAndLivePermission(t *testing.T) {
 	policy := models.DefaultDomainPolicy()
 	policy.MaxDomainsProject = 1
 	config := models.ProjectDomainConfig{Enabled: true, Policy: policy, Targets: []models.DomainDeploymentTarget{{ID: "shared", Provider: "vercel", ProjectID: "prj_test", TenantIDs: []primitive.ObjectID{tenant}, BaseDomains: []string{"platform.example.com"}}}}
+	_, _ = f.DB.Collection("project_domain_authorities").UpdateOne(f.Ctx, bson.M{"_id": "shared"}, bson.M{"$set": bson.M{"bindingHash": models.DomainTargetBinding(config.Targets[0])}})
 	svc := services.NewProjectDomainService(repo, services.NewManagementAuthorizationService(repositories.NewManagementMembershipRepositoryWithDatabase(f.DB)), services.ConfiguredDomainAllowance{Policy: policy}, config)
 	previous := nativeProjectDomainService.Load()
 	ConfigureProjectDomainService(svc)
@@ -121,6 +122,7 @@ func TestDomainProjectLifecycleGenericCleanupKeepsNativeWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope := models.DomainScope{TenantID: primitive.NewObjectID(), ProjectID: primitive.NewObjectID()}
+	_, _ = f.DB.Collection("project_domain_authorities").InsertOne(f.Ctx, bson.M{"_id": "shared", "mode": "native", "bindingHash": "cleanup-fixture", "generation": int64(1)})
 	_, _ = f.DB.Collection("projects").InsertOne(f.Ctx, models.Project{ID: scope.ProjectID, TenantID: scope.TenantID, IsActive: true})
 	p := models.DefaultDomainPolicy()
 	d, err := r.Reserve(f.Ctx, models.DomainReservationInput{Scope: scope, Hostname: "cleanup.example.com", ActorID: primitive.NewObjectID(), TargetID: "shared", Now: time.Now(), Policy: p, Allowance: models.DomainAllowance{ProjectLimit: 10, TenantLimit: 100}, Challenge: models.DomainDNSRecord{Type: "TXT", Value: "proof"}})

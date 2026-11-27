@@ -63,15 +63,11 @@ func (s *ProjectDomainService) targetFor(scope models.DomainScope) (models.Domai
 	}
 	return *found, nil
 }
-func (s *ProjectDomainService) requireNativeAuthority(ctx context.Context, targetID string) error {
+func (s *ProjectDomainService) requireNativeAuthority(ctx context.Context, target models.DomainDeploymentTarget) error {
 	if s.repo == nil {
 		return ErrDomainUnavailable
 	}
-	n, err := s.repo.Database().Collection("project_domain_authorities").CountDocuments(ctx, bson.M{"_id": targetID, "mode": "native"})
-	if err != nil {
-		return err
-	}
-	if n != 1 {
+	if err := s.repo.CheckDomainTarget(ctx, target, "native"); err != nil {
 		return ErrDomainUnavailable
 	}
 	return nil
@@ -99,7 +95,7 @@ func (s *ProjectDomainService) Add(ctx context.Context, actor models.ManagementA
 	if deployment.TokenEnv != "" && os.Getenv(deployment.TokenEnv) == "" {
 		return nil, ErrDomainUnavailable
 	}
-	if err = s.requireNativeAuthority(ctx, deployment.ID); err != nil {
+	if err = s.requireNativeAuthority(ctx, deployment); err != nil {
 		return nil, err
 	}
 	actorID, err := primitive.ObjectIDFromHex(actor.UserID)
@@ -114,7 +110,7 @@ func (s *ProjectDomainService) Add(ctx context.Context, actor models.ManagementA
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.Reserve(ctx, models.DomainReservationInput{Scope: scope, Hostname: host, ActorID: actorID, TargetID: deployment.ID, Now: time.Now().UTC(), Policy: s.config.Policy, Allowance: allowance, Challenge: challenge})
+	return s.repo.Reserve(ctx, models.DomainReservationInput{Scope: scope, Hostname: host, ActorID: actorID, TargetID: deployment.ID, TargetBinding: models.DomainTargetBinding(deployment), Now: time.Now().UTC(), Policy: s.config.Policy, Allowance: allowance, Challenge: challenge})
 }
 func (s *ProjectDomainService) List(ctx context.Context, actor models.ManagementAuthorizationSubject, target models.ManagementAuthorizationTarget, page, limit int) (models.DomainPage, error) {
 	scope, err := s.authorize(ctx, actor, target, PermissionProjectDomainsRead)
@@ -164,14 +160,14 @@ func (s *ProjectDomainService) mutate(ctx context.Context, actor models.Manageme
 	if kind == "verify" && deployment.TokenEnv != "" && os.Getenv(deployment.TokenEnv) == "" {
 		return nil, ErrDomainUnavailable
 	}
-	if err = s.requireNativeAuthority(ctx, deployment.ID); err != nil {
+	if err = s.requireNativeAuthority(ctx, deployment); err != nil {
 		return nil, err
 	}
 	actorID, err := primitive.ObjectIDFromHex(actor.UserID)
 	if err != nil {
 		return nil, ErrDomainInvalid
 	}
-	in := models.DomainMutationInput{Scope: scope, DomainID: domainID, ActorID: actorID, Now: time.Now().UTC(), Policy: s.config.Policy}
+	in := models.DomainMutationInput{Scope: scope, DomainID: domainID, ActorID: actorID, Now: time.Now().UTC(), Policy: s.config.Policy, TargetBinding: models.DomainTargetBinding(deployment)}
 	switch kind {
 	case "verify":
 		return s.repo.QueueVerification(ctx, in)

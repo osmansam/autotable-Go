@@ -87,9 +87,7 @@ func (s *DomainRoutingService) authority(ctx context.Context, p models.DomainRun
 	if s.repo == nil {
 		return ErrDomainUnavailable
 	}
-	var row struct {
-		Mode string `bson:"mode"`
-	}
+	var row models.DomainAuthority
 	if err := s.currentCollection("project_domain_authorities").FindOne(ctx, bson.M{"_id": p.TargetID}).Decode(&row); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return ErrDomainUnavailable
@@ -97,6 +95,15 @@ func (s *DomainRoutingService) authority(ctx context.Context, p models.DomainRun
 		return err
 	}
 	if row.Mode != "native" {
+		return ErrDomainUnavailable
+	}
+	matched := false
+	for _, target := range s.config.Targets {
+		if target.ID == p.TargetID && row.BindingHash == models.DomainTargetBinding(target) {
+			matched = true
+		}
+	}
+	if !matched {
 		return ErrDomainUnavailable
 	}
 	return nil

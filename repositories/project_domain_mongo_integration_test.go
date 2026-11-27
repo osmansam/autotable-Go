@@ -24,6 +24,9 @@ func domainFixture(t *testing.T) (*testmongo.Fixture, *ProjectDomainRepository, 
 		t.Fatal(err)
 	}
 	s := models.DomainScope{TenantID: primitive.NewObjectID(), ProjectID: primitive.NewObjectID()}
+	if _, err := f.DB.Collection("project_domain_authorities").InsertOne(f.Ctx, bson.M{"_id": "shared", "mode": "native", "bindingHash": "registry-fixture", "generation": int64(1)}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.DB.Collection("tenants").InsertOne(f.Ctx, bson.M{"_id": s.TenantID, "isActive": true, "slug": "acme"}); err != nil {
 		t.Fatal(err)
 	}

@@ -57,6 +57,22 @@ func (r *ProjectDomainRepository) RecordDispatch(ctx context.Context, in models.
 		if d.Version != in.Job.Version {
 			return ErrDomainVersion
 		}
+		modes := []string{"native"}
+		if in.Job.Kind == "migration_reconcile" && in.AuthorityGeneration > 0 {
+			modes = []string{"fenced"}
+		}
+		authority, err := r.LockDomainAuthority(sc, d.DeploymentTargetID, in.TargetBinding, modes...)
+		if err != nil {
+			return err
+		}
+		if in.Job.Kind == "migration_reconcile" && (authority.Generation != in.AuthorityGeneration || authority.ReconcileRunID != in.AuthorityRunID || in.AuthorityRunID.IsZero() || !authority.CredentialsRetired || authority.ProviderRevocationReference == "" || authority.DeploymentDrainReference == "") {
+			return ErrDomainAuthority
+		}
+		if n, e := r.PendingLegacyDomainOperations(sc, authority.ID); e != nil {
+			return e
+		} else if n != 0 {
+			return ErrDomainQuarantined
+		}
 		if d.OperationState == "quarantined" || d.OperationState == "reconciling" {
 			return ErrDomainQuarantined
 		}
@@ -90,6 +106,9 @@ func (r *ProjectDomainRepository) RecordDispatch(ctx context.Context, in models.
 		}
 		op = &models.DomainOperation{ID: primitive.NewObjectID(), DomainID: d.ID, JobID: in.Job.ID, LeaseID: in.Job.LeaseID, TenantID: d.TenantID, ProjectID: d.ProjectID, Version: d.Version, TargetID: d.DeploymentTargetID, Hostname: d.Hostname, Kind: in.Kind, Outcome: "dispatched", DispatchedAt: in.Now}
 		op.WorkerID = in.Job.WorkerID
+		op.AuthorityGeneration = authority.Generation
+		op.AuthorityRunID = authority.ReconcileRunID
+		op.BindingHash = authority.BindingHash
 		if _, err = r.db.Collection("project_domain_operations").InsertOne(sc, op); err != nil {
 			return err
 		}

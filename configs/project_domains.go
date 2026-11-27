@@ -80,18 +80,27 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 		}
 		ids[credential.ID], secrets[secret] = true, true
 	}
-	invalidPolicy := func(err error) (models.ProjectDomainConfig, error) {
+	policy, err := LoadProjectDomainPolicy()
+	if err != nil {
 		c.WritePolicyInvalid = true
 		c.Policy = models.DefaultDomainPolicy()
 		return c, err
 	}
+	c.Policy = policy
+	return c, nil
+}
+
+// Operator recovery uses the same deployment policy while the application
+// feature/runtime credential configuration is still disabled for migration.
+func LoadProjectDomainPolicy() (models.DomainPolicy, error) {
+	policy := models.DefaultDomainPolicy()
 	for name, value := range map[string]*int{
-		"MAX_UNVERIFIED_PROJECT": &c.Policy.MaxUnverifiedProject, "MAX_UNVERIFIED_TENANT": &c.Policy.MaxUnverifiedTenant,
-		"MAX_DOMAINS_PROJECT": &c.Policy.MaxDomainsProject, "MAX_DOMAINS_TENANT": &c.Policy.MaxDomainsTenant,
-		"CREATE_PROJECT_HOUR": &c.Policy.CreateProjectHour, "CREATE_TENANT_HOUR": &c.Policy.CreateTenantHour,
-		"VERIFY_PROJECT_HOUR": &c.Policy.VerifyProjectHour, "VERIFY_TENANT_HOUR": &c.Policy.VerifyTenantHour,
-		"MAX_AUTO_CHECKS": &c.Policy.MaxAutoChecks, "PROVIDER_CONCURRENCY": &c.Policy.ProviderConcurrency,
-		"MAX_REMOVAL_ATTEMPTS": &c.Policy.MaxRemovalAttempts,
+		"MAX_UNVERIFIED_PROJECT": &policy.MaxUnverifiedProject, "MAX_UNVERIFIED_TENANT": &policy.MaxUnverifiedTenant,
+		"MAX_DOMAINS_PROJECT": &policy.MaxDomainsProject, "MAX_DOMAINS_TENANT": &policy.MaxDomainsTenant,
+		"CREATE_PROJECT_HOUR": &policy.CreateProjectHour, "CREATE_TENANT_HOUR": &policy.CreateTenantHour,
+		"VERIFY_PROJECT_HOUR": &policy.VerifyProjectHour, "VERIFY_TENANT_HOUR": &policy.VerifyTenantHour,
+		"MAX_AUTO_CHECKS": &policy.MaxAutoChecks, "PROVIDER_CONCURRENCY": &policy.ProviderConcurrency,
+		"MAX_REMOVAL_ATTEMPTS": &policy.MaxRemovalAttempts,
 	} {
 		raw := os.Getenv("AUTOTABLE_DOMAIN_" + name)
 		if raw == "" {
@@ -99,13 +108,13 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 		}
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
-			return invalidPolicy(fmt.Errorf("AUTOTABLE_DOMAIN_%s must be a positive integer", name))
+			return policy, fmt.Errorf("AUTOTABLE_DOMAIN_%s must be a positive integer", name)
 		}
 		*value = n
 	}
 	for name, value := range map[string]*time.Duration{
-		"RESERVATION_LIFETIME": &c.Policy.ReservationLifetime, "VERIFY_COOLDOWN": &c.Policy.VerifyCooldown,
-		"INITIAL_CHECK_INTERVAL": &c.Policy.InitialCheckInterval, "MAX_CHECK_INTERVAL": &c.Policy.MaxCheckInterval, "AUTO_CHECK_WINDOW": &c.Policy.AutoCheckWindow,
+		"RESERVATION_LIFETIME": &policy.ReservationLifetime, "VERIFY_COOLDOWN": &policy.VerifyCooldown,
+		"INITIAL_CHECK_INTERVAL": &policy.InitialCheckInterval, "MAX_CHECK_INTERVAL": &policy.MaxCheckInterval, "AUTO_CHECK_WINDOW": &policy.AutoCheckWindow,
 	} {
 		raw := os.Getenv("AUTOTABLE_DOMAIN_" + name)
 		if raw == "" {
@@ -113,12 +122,12 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 		}
 		duration, err := time.ParseDuration(raw)
 		if err != nil || duration <= 0 {
-			return invalidPolicy(fmt.Errorf("AUTOTABLE_DOMAIN_%s must be a positive duration", name))
+			return policy, fmt.Errorf("AUTOTABLE_DOMAIN_%s must be a positive duration", name)
 		}
 		*value = duration
 	}
-	if c.Policy.ProviderConcurrency > 100 || c.Policy.InitialCheckInterval > c.Policy.MaxCheckInterval {
-		return invalidPolicy(errors.New("invalid provider concurrency or initial domain check interval"))
+	if policy.ProviderConcurrency > 100 || policy.InitialCheckInterval > policy.MaxCheckInterval {
+		return policy, errors.New("invalid provider concurrency or initial domain check interval")
 	}
-	return c, nil
+	return policy, nil
 }
