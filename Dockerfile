@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---------- build stage ----------
-FROM golang:1.24 AS builder
+FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS builder
 
 WORKDIR /app
 
@@ -21,10 +21,12 @@ RUN --mount=type=cache,id=autotable-go-mod,target=/go/pkg/mod,sharing=locked \
     go build -ldflags="-w -s" -o server .
 
 # ---------- runtime stage ----------
-FROM alpine:latest
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-# Install ca-certificates for HTTPS requests
-RUN apk --no-cache add ca-certificates tzdata
+# Apply stable-branch security fixes published after the pinned image snapshot.
+# Installing certificates alone does not upgrade vulnerable packages in the base.
+RUN apk --no-cache upgrade && \
+    apk --no-cache add ca-certificates tzdata
 
 WORKDIR /app
 
@@ -32,11 +34,16 @@ WORKDIR /app
 COPY --from=builder /app/server .
 
 # Copy configuration files
-COPY --from=builder /app/configs ./configs
+COPY --from=builder /app/configs/*.json ./configs/
 
 # Create temp directory for file uploads
-RUN mkdir -p /app/temp /app/logs && \
+RUN addgroup -S -g 10001 autotable && \
+    adduser -S -D -H -u 10001 -G autotable autotable && \
+    mkdir -p /app/temp /app/logs && \
+    chown 10001:10001 /app/temp /app/logs && \
     chmod 755 /app/temp /app/logs
+
+USER 10001:10001
 
 # Expose the port your app runs on
 EXPOSE 4000
