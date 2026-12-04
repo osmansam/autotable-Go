@@ -1,6 +1,13 @@
 package services
 
-import "github.com/osmansam/autotableGo/models"
+import (
+	"context"
+	"github.com/osmansam/autotableGo/models"
+)
+
+func checkLegacyOutboxReplay(ctx context.Context, event *models.DynamicOutboxEvent) error {
+	return checkLegacyDomainAdmission(ctx, workflowPayloadFromOutboxEvent(event), "")
+}
 
 func workflowStepFromOutboxEvent(event *models.DynamicOutboxEvent) models.DynamicWorkflowStep {
 	step := cloneWorkflowSnapshot(models.DynamicWorkflowStep{

@@ -52,6 +52,9 @@ func (e *ServiceError) Unwrap() error {
 }
 
 func workflowExecutionServiceError(err error, fallbackMessage string) *ServiceError {
+	if errors.Is(err, repositories.ErrDomainAuthority) {
+		return &ServiceError{Status: http.StatusConflict, Message: "Domain infrastructure is managed in project settings", Err: err}
+	}
 	var serviceErr *ServiceError
 	if errors.As(err, &serviceErr) {
 		return serviceErr
@@ -399,6 +402,9 @@ func (s *DynamicService) CreateDynamicItem(ctx context.Context, input CreateDyna
 	}
 	var result *mongo.InsertOneResult
 	if err := s.repository.WithTransaction(ctx, func(txCtx mongo.SessionContext) error {
+		if err := guardLegacyDomainWrite(txCtx, input.TenantID, input.ProjectID, container, input.Schema); err != nil {
+			return err
+		}
 		workflowPayload := workflowExecutionPayload{
 			TenantID:     input.TenantID,
 			ProjectID:    input.ProjectID,
@@ -514,6 +520,9 @@ func (s *DynamicService) CreateMultipleDynamicItems(ctx context.Context, input C
 	var result *mongo.InsertManyResult
 	var bulkCreatedDocs []interface{}
 	if err := s.repository.WithTransaction(ctx, func(txCtx mongo.SessionContext) error {
+		if err := guardLegacyDomainWrite(txCtx, input.TenantID, input.ProjectID, container, input.Schema); err != nil {
+			return err
+		}
 		for index, item := range items {
 			workflowPayload := workflowExecutionPayload{
 				TenantID:     input.TenantID,
@@ -691,6 +700,9 @@ func (s *DynamicService) UpdateDynamicItem(ctx context.Context, input UpdateDyna
 	}
 	var updateResult *mongo.UpdateResult
 	if err := s.repository.WithTransaction(ctx, func(txCtx mongo.SessionContext) error {
+		if err := guardLegacyDomainWrite(txCtx, input.TenantID, input.ProjectID, container, input.Schema); err != nil {
+			return err
+		}
 		workflowPayload := workflowExecutionPayload{
 			TenantID:     input.TenantID,
 			ProjectID:    input.ProjectID,
@@ -779,6 +791,9 @@ func (s *DynamicService) UpdateMultipleDynamicItems(ctx context.Context, input U
 	var failedUpdates []map[string]interface{}
 
 	if err := s.repository.WithTransaction(ctx, func(txCtx mongo.SessionContext) error {
+		if err := guardLegacyDomainWrite(txCtx, input.TenantID, input.ProjectID, container, input.Schema); err != nil {
+			return err
+		}
 		localSuccessfulUpdates := make([]interface{}, 0, len(items))
 		localFailedUpdates := make([]map[string]interface{}, 0)
 		localBulkBeforeDocs := make([]interface{}, 0, len(items))
@@ -875,6 +890,9 @@ func (s *DynamicService) DeleteDynamicItem(ctx context.Context, input DeleteDyna
 
 	var deletedDoc bson.M
 	if err := s.repository.WithTransaction(ctx, func(txCtx mongo.SessionContext) error {
+		if err := guardLegacyDomainWrite(txCtx, input.TenantID, input.ProjectID, container, input.Schema); err != nil {
+			return err
+		}
 		var findErr error
 		deletedDoc, findErr = s.repository.FindOne(txCtx, input.TenantID, input.ProjectID, input.Schema, selector)
 		if findErr != nil {
@@ -986,6 +1004,9 @@ func (s *DynamicService) DeleteMultipleDynamicItems(ctx context.Context, input D
 	var failedDeletes []map[string]interface{}
 
 	if err := s.repository.WithTransaction(ctx, func(txCtx mongo.SessionContext) error {
+		if err := guardLegacyDomainWrite(txCtx, input.TenantID, input.ProjectID, container, input.Schema); err != nil {
+			return err
+		}
 		localSuccessfulDeletes := make([]interface{}, 0, len(items))
 		localFailedDeletes := make([]map[string]interface{}, 0)
 		localBulkDeletedDocs := make([]interface{}, 0, len(items))
@@ -2207,6 +2228,10 @@ func (s *DynamicService) ExecuteWorkflow(ctx context.Context, input ExecuteWorkf
 	container, err := s.resolveWorkflowContainer(ctx, input)
 	if err != nil {
 		return DynamicExecutionResult{}, &ServiceError{Status: http.StatusInternalServerError, Message: "Failed to fetch container model", Err: err}
+	}
+
+	if err := checkLegacyDomainAdmission(ctx, workflowExecutionPayload{TenantID: input.TenantID, ProjectID: input.ProjectID, SchemaName: input.Schema, Container: container}, ""); err != nil {
+		return DynamicExecutionResult{}, workflowExecutionServiceError(err, "Domain authority retired")
 	}
 
 	workflow, found := findWorkflow(container, input.WorkflowName)

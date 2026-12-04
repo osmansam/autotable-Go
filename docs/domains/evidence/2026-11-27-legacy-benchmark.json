@@ -1,0 +1,31 @@
+{
+  "base": "97685f34c07d7f585ea643ae9bbb80ee92ee61d9",
+  "baseline": "exact committed pre-feature code; unrelated initial dirty edits excluded",
+  "versions": {
+    "next": "15.5.12",
+    "node": "v22.22.0"
+  },
+  "projects": 200,
+  "warmRate": 50,
+  "warmSeconds": 60,
+  "cold": {
+    "requests": 200,
+    "errors": 0,
+    "p50": 6.78312499076128,
+    "p95": 17.15387500007637,
+    "p99": 24.980999995023012
+  },
+  "warm": {
+    "requests": 3000,
+    "errors": 0,
+    "p50": 3.520874975947663,
+    "p95": 5.267125001410022,
+    "p99": 5.974541010800749
+  },
+  "backendReads": {
+    "domains": 2,
+    "metadata": 200,
+    "workflow": 200
+  },
+  "nativeLookups": 0
+}

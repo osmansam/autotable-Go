@@ -1,0 +1,85 @@
+{
+  "checkedAt": "2026-11-27T13:24:37.848Z",
+  "versions": {
+    "node": "v22.22.0",
+    "next": "15.5.12",
+    "mongo": "5.0.27"
+  },
+  "topology": "owned single-node loopback replica set; default journal interval",
+  "projects": 200,
+  "rate": 50,
+  "seconds": 300,
+  "elapsedSeconds": 300.38978070900004,
+  "cold": {
+    "requests": 200,
+    "errors": 0,
+    "p50": 441.6034159999981,
+    "p95": 455.3575839999976,
+    "p99": 458.19929199999024,
+    "statuses": {
+      "200": 200
+    }
+  },
+  "platform": {
+    "requests": 10,
+    "errors": 0,
+    "p50": 329.44312500000524,
+    "p95": 347.74604199999885,
+    "p99": 347.74604199999885,
+    "statuses": {
+      "200": 10
+    }
+  },
+  "assets": {
+    "requests": 100,
+    "errors": 0,
+    "p50": 41.98704199999338,
+    "p95": 45.11849999999686,
+    "p99": 46.04924999999639,
+    "statuses": {
+      "200": 100
+    }
+  },
+  "burst": {
+    "requests": 100,
+    "errors": 0,
+    "p50": 737.8707499999873,
+    "p95": 754.8181250000052,
+    "p99": 756.3499169999996,
+    "statuses": {
+      "200": 100
+    }
+  },
+  "warm": {
+    "requests": 15000,
+    "errors": 0,
+    "p50": 412.0062500000058,
+    "p95": 464.7697080000071,
+    "p99": 473.65325000003213,
+    "statuses": {
+      "200": 15000
+    }
+  },
+  "resolver": {
+    "requests": 1500,
+    "errors": 0,
+    "p50": 392.6627500000177,
+    "p95": 444.3561670000199,
+    "p99": 451.81487499998184,
+    "statuses": {
+      "200": 1500
+    }
+  },
+  "lookups": 16500,
+  "expectedLookups": 16500,
+  "databaseCalls": 83399,
+  "databaseCallsPerLookup": 5.054484848484848,
+  "dataReads": 899,
+  "totalLookups": 16810,
+  "budget": {
+    "p95Ms": 50,
+    "p99Ms": 100,
+    "passed": false
+  },
+  "errorsExpected": 0
+}

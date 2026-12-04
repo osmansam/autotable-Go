@@ -200,6 +200,15 @@ func (r *DynamicRepository) GrantExternalAPICredential(ctx context.Context, tena
 	})
 }
 func (r *DynamicRepository) upsertExternalCredentialGrant(ctx context.Context, t, id, p, grantor primitive.ObjectID) error {
+	if ConfiguredDomainAuthorityRepository() != nil {
+		_, err := r.globalCollection("project_domain_retired_credentials").UpdateOne(ctx, bson.M{"_id": id, "mode": bson.M{"$in": bson.A{"unbound", "staged"}}}, bson.M{"$setOnInsert": bson.M{"targetId": "", "mode": "unbound"}, "$inc": bson.M{"revision": 1}}, options.Update().SetUpsert(true))
+		if mongo.IsDuplicateKeyError(err) {
+			return ErrDomainAuthority
+		}
+		if err != nil {
+			return err
+		}
+	}
 	filter := bson.M{"tenantId": t, "credentialId": id, "projectId": p}
 	_, err := r.globalCollection("external_api_credential_grants").UpdateOne(ctx, filter, bson.M{"$setOnInsert": models.ExternalAPICredentialGrant{TenantID: t, CredentialID: id, ProjectID: p, CreatedBy: grantor, CreatedAt: time.Now()}}, options.Update().SetUpsert(true))
 	return err

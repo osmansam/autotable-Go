@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-redis/redis/v8"
@@ -545,7 +546,12 @@ func InitDB() {
 }
 
 // GetCollection returns a collection from the MongoDB database.
+var integrationDatabaseOverride atomic.Pointer[mongo.Database]
+
 func GetCollection(collectionName string) *mongo.Collection {
+	if db := integrationDatabaseOverride.Load(); db != nil {
+		return db.Collection(collectionName)
+	}
 	InitDB()
 	return database.Collection(collectionName)
 }

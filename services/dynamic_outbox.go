@@ -209,6 +209,11 @@ type modelsOutboxEvents interface {
 }
 
 func dispatchDynamicOutboxEvent(ctx context.Context, repository *repositories.DynamicRepository, event *models.DynamicOutboxEvent, events modelsOutboxEvents) error {
+	if event.Operation == models.DynamicOutboxOperationCronWorkflow || event.Operation == models.DynamicOutboxOperationWorkflowStep {
+		if err := checkLegacyDomainAdmission(ctx, workflowPayloadFromOutboxEvent(event), ""); err != nil {
+			return err
+		}
+	}
 	if event.Operation == models.DynamicOutboxOperationCronWorkflow {
 		return processCronWorkflowOutbox(ctx, repository, event)
 	}

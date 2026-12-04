@@ -5,12 +5,39 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync/atomic"
+	"time"
 
 	"github.com/osmansam/autotableGo/configs"
+	"github.com/osmansam/autotableGo/models"
+	"github.com/osmansam/autotableGo/repositories"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 )
+
+var nativeProjectDomainLifecycle atomic.Pointer[repositories.ProjectDomainRepository]
+
+func ConfigureProjectDomainLifecycle(repo *repositories.ProjectDomainRepository) {
+	nativeProjectDomainLifecycle.Store(repo)
+	repositories.ConfigureDomainAuthorityRepository(repo)
+}
+func prepareNativeProjectDomainDeletion(ctx context.Context, db *mongo.Database, tenantID, projectID primitive.ObjectID) error {
+	// Startup enables lifecycle cleanup even when new domain creation is off.
+	// Existing claims/jobs must survive a feature rollback or provider outage.
+	if nativeProjectDomainLifecycle.Load() == nil {
+		return nil
+	}
+	r := repositories.NewProjectDomainRepository(db)
+	n, err := db.Collection("project_domains").CountDocuments(ctx, bson.M{"tenantId": tenantID, "projectId": projectID})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	return r.PrepareProjectDomainDeletion(ctx, models.DomainScope{TenantID: tenantID, ProjectID: projectID}, time.Now().UTC())
+}
 
 // projectScopedSharedCollections are global collections that store rows tagged
 // with a projectId. Rows belonging to a deleted project are removed from them.
@@ -49,6 +76,9 @@ func deleteProjectData(ctx context.Context, tenantOID, projectOID primitive.Obje
 }
 
 func deleteProjectDataFromDatabase(ctx context.Context, db *mongo.Database, tenantOID, projectOID primitive.ObjectID) (int, error) {
+	if err := prepareNativeProjectDomainDeletion(ctx, db, tenantOID, projectOID); err != nil {
+		return 0, fmt.Errorf("preserve domain provider cleanup: %w", err)
+	}
 	tenantID, projectID := tenantOID.Hex(), projectOID.Hex()
 	names, err := listProjectCollections(ctx, db, tenantID, projectID)
 	var cleanupErrors []error

@@ -103,6 +103,36 @@ func main() {
 	app.Use(corsFromConfig(appConfig))
 	//run database
 	configs.InitDB()
+	domainRepo := repositories.NewProjectDomainRepository(configs.GetCollection("projects").Database())
+	controllers.ConfigureProjectDomainLifecycle(domainRepo)
+	domainConfig, domainConfigErr := configs.LoadProjectDomainConfig()
+	if domainConfig.Enabled {
+		if domainConfigErr != nil && !domainConfig.WritePolicyInvalid {
+			log.Print("Native domain configuration is unavailable; routing activation is disabled")
+		} else {
+			if domainConfigErr != nil {
+				log.Print("Native domain writes are disabled by invalid policy; existing routing and cleanup remain available")
+			}
+			domainIndexCtx, cancelDomainIndexes := context.WithTimeout(appCtx, 30*time.Second)
+			if err := domainRepo.EnsureIndexes(domainIndexCtx); err != nil {
+				cancelDomainIndexes()
+				log.Fatal("Native domain indexes could not be initialized")
+			}
+			cancelDomainIndexes()
+			controllers.ConfigureProjectDomainService(services.NewProjectDomainService(domainRepo, services.NewManagementAuthorizationService(repositories.NewManagementMembershipRepository()), services.ConfiguredDomainAllowance{Policy: domainConfig.Policy}, domainConfig))
+			controllers.ConfigureDomainRoutingService(services.NewDomainRoutingService(domainRepo, domainConfig))
+			provider := services.NewVercelDomainProvider(nil, func(name string) (string, error) {
+				secret := os.Getenv(name)
+				if secret == "" {
+					return "", fmt.Errorf("provider credential unavailable")
+				}
+				return secret, nil
+			})
+			worker := services.NewProjectDomainWorker(domainRepo, provider, nil, domainConfig)
+			hostname, _ := os.Hostname()
+			go services.StartProjectDomainWorker(appCtx, worker, fmt.Sprintf("%s-%d", hostname, os.Getpid()), time.Second)
+		}
+	}
 	indexCtx, cancelIndexes := context.WithTimeout(appCtx, 30*time.Second)
 	if err := repositories.NewAuthSessionRepository().EnsureIndexes(indexCtx); err != nil {
 		cancelIndexes()
@@ -167,7 +197,8 @@ func main() {
 	//routes
 	routes.TenantAuthRoutes(app) // Tenant authentication routes (new multi-tenancy system)
 	routes.ProjectRoutes(app)    // Project management routes
-	routes.BrandingRoutes(app)   // Tenant and project branding routes
+	routes.RuntimeDomainRoutes(app)
+	routes.BrandingRoutes(app) // Tenant and project branding routes
 
 	// Global OAuth callback route (doesn't require tenant/project in URL)
 	// This is the fixed URL registered in Google Cloud Console
@@ -256,7 +287,8 @@ func corsFromConfig(cfg *configs.Config) fiber.Handler {
 		AllowOriginsFunc: func(origin string) bool {
 			return middlewares.IsTrustedOrigin(origin, cfg.CorsWhitelist)
 		},
-		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, Idempotency-Key, X-AutoTable-Client",
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, Idempotency-Key, X-AutoTable-Client, X-AutoTable-Expected-Tenant-ID, X-AutoTable-Expected-Project-ID",
+		ExposeHeaders:    "Retry-After",
 		AllowCredentials: true,
 	})
 }

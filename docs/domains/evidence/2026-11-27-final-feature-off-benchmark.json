@@ -1,0 +1,42 @@
+{
+  "healthy": true,
+  "base": "c32e4aa40ddd0b5e9eac8b4418241baaeb14f983",
+  "baseline": "feature-off shared dynamic shell; unrelated initial dirty edits excluded",
+  "versions": {
+    "next": "15.5.12",
+    "node": "v22.22.0"
+  },
+  "projects": 200,
+  "warmRate": 50,
+  "warmSeconds": 60,
+  "cold": {
+    "requests": 200,
+    "errors": 0,
+    "p50": 9.807416994590312,
+    "p95": 12.642082991078496,
+    "p99": 24.635625013615936,
+    "ttfb": {
+      "p50": 9.3392500129994,
+      "p95": 12.213832989800721,
+      "p99": 24.11212501465343
+    }
+  },
+  "warm": {
+    "requests": 3000,
+    "errors": 0,
+    "p50": 8.871333004208282,
+    "p95": 12.216542003443465,
+    "p99": 63.48162499489263,
+    "ttfb": {
+      "p50": 8.522167016053572,
+      "p95": 11.32866702391766,
+      "p99": 61.1500839877408
+    }
+  },
+  "backendReads": {
+    "domains": 2,
+    "metadata": 200,
+    "workflow": 200
+  },
+  "nativeLookups": 0
+}

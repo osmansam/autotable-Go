@@ -21,6 +21,7 @@ const (
 )
 
 type DynamicOutboxPayload struct {
+	SourceContainerID       primitive.ObjectID     `bson:"sourceContainerId,omitempty" json:"sourceContainerId,omitempty"`
 	CronWorkflow            *DynamicWorkflow       `bson:"cronWorkflow,omitempty" json:"cronWorkflow,omitempty"`
 	CronWorkflows           []DynamicWorkflow      `bson:"cronWorkflows,omitempty" json:"cronWorkflows,omitempty"`
 	CronScheduledAt         primitive.DateTime     `bson:"cronScheduledAt,omitempty" json:"cronScheduledAt,omitempty"`
