@@ -1,0 +1,196 @@
+{
+  "section": [],
+  "grid": [],
+  "stack": [],
+  "flex": [],
+  "slot": [],
+  "disclosure": [],
+  "accordion": [],
+  "tabs": [],
+  "sidebar": [
+    "accessibleLabel"
+  ],
+  "infinite-slider": [
+    "accessibleLabel"
+  ],
+  "scroll-story": [
+    "accessibleLabel"
+  ],
+  "scroll-scene": [
+    "media.alt",
+    "media.title"
+  ],
+  "repeater": [],
+  "card": [],
+  "expandable-card": [
+    "accessibleLabel",
+    "closeLabel"
+  ],
+  "overlay": [],
+  "form": [
+    "successMessage"
+  ],
+  "input": [
+    "label",
+    "placeholder"
+  ],
+  "textarea": [
+    "label",
+    "placeholder"
+  ],
+  "select": [
+    "label",
+    "placeholder",
+    "options.*.label"
+  ],
+  "checkbox": [
+    "label"
+  ],
+  "heading": [
+    "text"
+  ],
+  "text": [
+    "text"
+  ],
+  "code": [],
+  "image": [
+    "alt"
+  ],
+  "image-comparison": [
+    "beforeAlt",
+    "afterAlt",
+    "beforeLabel",
+    "afterLabel",
+    "accessibleLabel"
+  ],
+  "album-rail": [
+    "accessibleLabel",
+    "items.*.title",
+    "items.*.subtitle",
+    "items.*.coverAlt"
+  ],
+  "card-deck": [
+    "accessibleLabel",
+    "cards.*.title",
+    "cards.*.subtitle",
+    "cards.*.description",
+    "cards.*.imageAlt"
+  ],
+  "circle-gallery": [
+    "accessibleLabel",
+    "items.*.title",
+    "items.*.subtitle",
+    "items.*.imageAlt"
+  ],
+  "concave-carousel": [
+    "accessibleLabel",
+    "items.*.title",
+    "items.*.subtitle",
+    "items.*.imageAlt"
+  ],
+  "momentum-ring": [
+    "accessibleLabel",
+    "items.*.title",
+    "items.*.subtitle",
+    "items.*.imageAlt"
+  ],
+  "passage-gallery": [
+    "accessibleLabel",
+    "items.*.title",
+    "items.*.subtitle",
+    "items.*.imageAlt"
+  ],
+  "button": [
+    "label",
+    "accessibleLabel"
+  ],
+  "icon": [
+    "accessibleLabel"
+  ],
+  "badge": [
+    "text"
+  ],
+  "link": [
+    "label",
+    "accessibleLabel"
+  ],
+  "avatar": [
+    "alt",
+    "fallback"
+  ],
+  "list": [
+    "items.*"
+  ],
+  "stat": [
+    "value",
+    "label",
+    "prefix",
+    "suffix"
+  ],
+  "rating": [
+    "accessibleLabel"
+  ],
+  "quote": [
+    "quote",
+    "author",
+    "role",
+    "avatarAlt"
+  ],
+  "divider": [],
+  "video": [
+    "title"
+  ],
+  "audio": [
+    "accessibleLabel"
+  ],
+  "embed": [
+    "title"
+  ],
+  "table": [
+    "caption",
+    "headers.*",
+    "rows.*.*"
+  ],
+  "progress": [
+    "label"
+  ],
+  "steps": [
+    "items.*"
+  ],
+  "timeline": [
+    "entries.*.title",
+    "entries.*.description"
+  ],
+  "alert": [
+    "title",
+    "body"
+  ],
+  "tags": [
+    "items.*"
+  ],
+  "kbd": [
+    "keys.*"
+  ],
+  "bar-chart": [
+    "bars.*.label"
+  ],
+  "sparkline": [
+    "ariaLabel"
+  ],
+  "site-logo": [],
+  "site-name": [],
+  "navigation-menu": [],
+  "language-switcher": [],
+  "theme-switcher": [
+    "accessibleLabel",
+    "labels.light",
+    "labels.dark",
+    "labels.system"
+  ],
+  "menu-toggle": [
+    "label"
+  ],
+  "menu-panel": [],
+  "footer-links": [],
+  "copyright": []
+}

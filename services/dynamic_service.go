@@ -660,6 +660,10 @@ func (s *DynamicService) UpdateDynamicItem(ctx context.Context, input UpdateDyna
 			Err:     err,
 		}
 	}
+	precondition := input.FiberCtx.Get("If-Match")
+	if err := applyUpdateVersionPrecondition(precondition, selector, updatedItemMap); err != nil {
+		return nil, err
+	}
 	if err := validators.PrepareUpdateFields(container, updatedItemMap); err != nil {
 		log.Printf("Validation failed for schema: %s, error: %v", input.Schema, err)
 		return nil, validationServiceError(container, err)
@@ -667,6 +671,9 @@ func (s *DynamicService) UpdateDynamicItem(ctx context.Context, input UpdateDyna
 
 	existingItem, err := s.repository.FindOne(ctx, input.TenantID, input.ProjectID, input.Schema, selector)
 	if err != nil {
+		if precondition != "" && errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, versionPreconditionFailed()
+		}
 		log.Printf("Failed to fetch item for schema: %s, error: %v", input.Schema, err)
 		return nil, recordAccessReadError(err, "No item found with specified ID")
 	}
@@ -718,6 +725,9 @@ func (s *DynamicService) UpdateDynamicItem(ctx context.Context, input UpdateDyna
 			return updateErr
 		}
 		if err := updateResultNotFound(updateResult); err != nil {
+			if precondition != "" {
+				return versionPreconditionFailed()
+			}
 			return err
 		}
 		if err := s.runTransactionalWorkflows(txCtx, workflowPayload, models.WorkflowTriggerAfterUpdate); err != nil {

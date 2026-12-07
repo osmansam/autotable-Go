@@ -211,3 +211,23 @@ func TestIsNamespaceNotFoundForLocalization(t *testing.T) {
 func mongoCommandError(code int32, name string) error {
 	return mongo.CommandError{Code: code, Name: name, Message: name}
 }
+
+func TestDiscoverOzmishowVisualArraysAndExtendedContent(t *testing.T) {
+	record := bson.M{"id": "content", "document": bson.M{"root": bson.M{"id": "root", "type": "section", "children": bson.A{
+		bson.M{"id": "list", "type": "list", "items": bson.A{"First", "Second"}},
+		bson.M{"id": "table", "type": "table", "caption": "People", "headers": bson.A{"Name"}, "rows": bson.A{bson.A{"Alice"}}},
+		bson.M{"id": "gallery", "type": "circle-gallery", "accessibleLabel": "Gallery", "items": bson.A{bson.M{"title": "Work", "subtitle": "Project", "imageAlt": "Scenery", "href": "/work"}}},
+	}}}}
+	got, err := DiscoverOzmishowRecordStrings("visualBlocks", record, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{}
+	for _, item := range got {
+		texts[item.PropertyPath] = item.SourceText
+	}
+	want := map[string]string{"visual.content.node.list.items.0": "First", "visual.content.node.list.items.1": "Second", "visual.content.node.table.caption": "People", "visual.content.node.table.headers.0": "Name", "visual.content.node.table.rows.0.0": "Alice", "visual.content.node.gallery.accessibleLabel": "Gallery", "visual.content.node.gallery.items.0.title": "Work", "visual.content.node.gallery.items.0.subtitle": "Project", "visual.content.node.gallery.items.0.imageAlt": "Scenery"}
+	if !reflect.DeepEqual(texts, want) {
+		t.Fatalf("extended discovery = %#v, want %#v", texts, want)
+	}
+}
