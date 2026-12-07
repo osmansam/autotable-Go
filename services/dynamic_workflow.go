@@ -30,36 +30,37 @@ import (
 )
 
 type workflowExecutionPayload struct {
-	TenantID        string
-	ProjectID       string
-	SchemaName      string
-	WorkflowName    string
-	WorkflowTrigger string
-	WorkflowVersion int
-	WorkflowMode    string
-	ExecutionMode   string
-	StopOnError     bool
-	Record          map[string]interface{}
-	Query           map[string]interface{}
-	OldRecord       map[string]interface{}
-	StepOutputs     map[string]interface{}
-	Variables       map[string]interface{}
-	Loop            map[string]interface{}
-	CurrentUser     map[string]interface{}
-	IdentityKind    string
-	UserID          string
-	UserRole        string
-	UserRoles       []string
-	AuditUser       *models.AuditUser
-	Container       *models.ContainerModel
-	OutboxEventID   primitive.ObjectID
-	IdempotencyKey  string
-	WorkflowDepth   int
-	OutboxEvents    *int
-	ReturnValue     interface{}
-	HasReturn       bool
-	Pagination      *workflowTableSourcePagination
-	CacheReadFailed *bool // Shared by branch/loop payloads; partial failures must not be cached.
+	SourceContainerID primitive.ObjectID
+	TenantID          string
+	ProjectID         string
+	SchemaName        string
+	WorkflowName      string
+	WorkflowTrigger   string
+	WorkflowVersion   int
+	WorkflowMode      string
+	ExecutionMode     string
+	StopOnError       bool
+	Record            map[string]interface{}
+	Query             map[string]interface{}
+	OldRecord         map[string]interface{}
+	StepOutputs       map[string]interface{}
+	Variables         map[string]interface{}
+	Loop              map[string]interface{}
+	CurrentUser       map[string]interface{}
+	IdentityKind      string
+	UserID            string
+	UserRole          string
+	UserRoles         []string
+	AuditUser         *models.AuditUser
+	Container         *models.ContainerModel
+	OutboxEventID     primitive.ObjectID
+	IdempotencyKey    string
+	WorkflowDepth     int
+	OutboxEvents      *int
+	ReturnValue       interface{}
+	HasReturn         bool
+	Pagination        *workflowTableSourcePagination
+	CacheReadFailed   *bool // Shared by branch/loop payloads; partial failures must not be cached.
 }
 
 type workflowTableSourcePagination struct {
@@ -113,6 +114,9 @@ func workflowMutationRecordAccessSelector(container *models.ContainerModel, oper
 }
 
 func (s *DynamicService) workflowMutationRecordAccessContext(ctx context.Context, container *models.ContainerModel, operation workflowRecordOperation, payload workflowExecutionPayload, targetSchema string) (recordAccessContext, error) {
+	if err := guardLegacyDomainWrite(ctx, payload.TenantID, payload.ProjectID, container, targetSchema); err != nil {
+		return recordAccessContext{}, err
+	}
 	return s.buildMutationRecordAccessContext(ctx, workflowRecordAccessRoute(container, operation), payload.TenantID, payload.ProjectID, targetSchema, string(operation), workflowAccessIdentity(payload))
 }
 
@@ -145,6 +149,9 @@ func (s *DynamicService) enqueueOutboxWorkflows(ctx mongo.SessionContext, payloa
 }
 
 func (s *DynamicService) runWorkflowDefinition(ctx context.Context, payload *workflowExecutionPayload, workflow models.DynamicWorkflow) error {
+	if err := checkLegacyDomainAdmission(ctx, *payload, ""); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -776,15 +783,6 @@ func workflowUnsetPath(document map[string]interface{}, path string) error {
 	}
 	delete(current, parts[len(parts)-1])
 	return nil
-}
-
-func workflowSliceContains(items []interface{}, wanted interface{}) bool {
-	for _, item := range items {
-		if workflowValuesEqual(item, wanted) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *DynamicService) workflowUnsetRecord(ctx context.Context, step models.DynamicWorkflowStep, payload workflowExecutionPayload) (interface{}, error) {
@@ -1845,6 +1843,9 @@ func (s *DynamicService) workflowCreateNotification(ctx context.Context, step mo
 }
 
 func (s *DynamicService) workflowCallAPI(ctx context.Context, step models.DynamicWorkflowStep, payload workflowExecutionPayload) (interface{}, error) {
+	if err := checkLegacyDomainAdmission(ctx, payload, workflowStringConfig(step.Config, "credentialId", "")); err != nil {
+		return nil, err
+	}
 	if step.TimeoutSec < minWorkflowCallAPITimeoutSec {
 		return nil, fmt.Errorf("call_api step requires timeoutSec >= %d", minWorkflowCallAPITimeoutSec)
 	}
@@ -1861,6 +1862,12 @@ func (s *DynamicService) workflowCallAPI(ctx context.Context, step models.Dynami
 	url := workflowResolvedStringConfig(step.Config, "url", payload)
 	if url == "" {
 		return nil, fmt.Errorf("call_api step requires url config")
+	}
+	if domainRepo := repositories.ConfiguredDomainAuthorityRepository(); domainRepo != nil {
+		in := DomainLegacyProviderScope(legacyDomainPayload(payload, workflowStringConfig(step.Config, "credentialId", "")), method, url, resolveWorkflowTemplates(step.Config["body"], payload))
+		if err := domainRepo.CheckLegacyDomainAdmission(ctx, in); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateWorkflowCallAPIURL(ctx, url); err != nil {
 		return nil, err
@@ -1908,7 +1915,30 @@ func (s *DynamicService) workflowCallAPI(ctx context.Context, step models.Dynami
 	observability.InfoCtx(ctx, "workflow call_api request", callAttrs...)
 	client, closeClient := s.protectedHTTPClient(requestTimeout, credential)
 	defer closeClient()
+	var legacyOperation *models.DomainLegacyOperation
+	domainRepo := repositories.ConfiguredDomainAuthorityRepository()
+	if domainRepo != nil {
+		in := DomainLegacyProviderScope(legacyDomainPayload(payload, workflowStringConfig(step.Config, "credentialId", "")), method, url, body)
+		legacyOperation, err = domainRepo.BeginLegacyDomainOperation(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+	}
 	responseBytes, statusCode, err := utils.ExecuteApiRequestWithClient(ctx, client, method, url, body, userHeaders, protectedHeaders)
+	if legacyOperation != nil {
+		outcome := "acknowledged"
+		if err != nil || statusCode >= 500 {
+			outcome = "ambiguous"
+		} else if statusCode >= 400 {
+			outcome = "rejected"
+		}
+		ack, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		ackErr := domainRepo.AcknowledgeLegacyDomainOperation(ack, *legacyOperation, outcome)
+		stop()
+		if ackErr != nil {
+			return nil, ackErr
+		}
+	}
 	if err != nil {
 		observability.ErrorCtx(ctx, "workflow call_api request failed", err, callAttrs...)
 		return nil, err
@@ -2078,6 +2108,7 @@ func buildWorkflowStepOutboxEvent(payload workflowExecutionPayload, workflowName
 		CreatedAt:     primitive.NewDateTimeFromTime(now),
 		UpdatedAt:     primitive.NewDateTimeFromTime(now),
 		Payload: models.DynamicOutboxPayload{
+			SourceContainerID:       workflowSourceContainerID(payload),
 			WorkflowSnapshotVersion: workflowSnapshotVersion,
 			IdentityKind:            payload.IdentityKind,
 			UserID:                  payload.UserID,
@@ -2112,6 +2143,9 @@ func buildWorkflowStepOutboxEvent(payload workflowExecutionPayload, workflowName
 }
 
 func processWorkflowOutboxStep(ctx context.Context, repository *repositories.DynamicRepository, event *models.DynamicOutboxEvent) error {
+	if err := checkLegacyOutboxReplay(ctx, event); err != nil {
+		return err
+	}
 	if err := validateWorkflowOutboxSnapshot(event); err != nil {
 		return err
 	}
@@ -2211,28 +2245,29 @@ func workflowPayloadFromOutboxEvent(event *models.DynamicOutboxEvent) workflowEx
 		return workflowExecutionPayload{}
 	}
 	return workflowExecutionPayload{
-		TenantID:        event.TenantID,
-		ProjectID:       event.ProjectID,
-		SchemaName:      event.SchemaName,
-		WorkflowName:    event.Payload.WorkflowName,
-		WorkflowTrigger: event.Payload.WorkflowTrigger,
-		WorkflowVersion: event.Payload.WorkflowVersion,
-		StopOnError:     event.Payload.StopOnError,
-		Record:          cloneWorkflowMap(event.Payload.Record),
-		Query:           cloneWorkflowMap(event.Payload.Query),
-		OldRecord:       cloneWorkflowMap(event.Payload.OldRecord),
-		StepOutputs:     cloneWorkflowMap(event.Payload.StepOutputs),
-		Variables:       cloneWorkflowMap(event.Payload.Variables),
-		Loop:            cloneWorkflowMap(event.Payload.Loop),
-		CurrentUser:     cloneWorkflowMap(event.Payload.CurrentUser),
-		IdentityKind:    event.Payload.IdentityKind,
-		UserID:          event.Payload.UserID,
-		UserRole:        event.Payload.UserRole,
-		UserRoles:       append([]string(nil), event.Payload.UserRoles...),
-		AuditUser:       workflowSnapshotAuditUser(event.Payload),
-		OutboxEventID:   event.ID,
-		IdempotencyKey:  event.Payload.IdempotencyKey,
-		WorkflowDepth:   event.Payload.WorkflowDepth,
+		SourceContainerID: event.Payload.SourceContainerID,
+		TenantID:          event.TenantID,
+		ProjectID:         event.ProjectID,
+		SchemaName:        event.SchemaName,
+		WorkflowName:      event.Payload.WorkflowName,
+		WorkflowTrigger:   event.Payload.WorkflowTrigger,
+		WorkflowVersion:   event.Payload.WorkflowVersion,
+		StopOnError:       event.Payload.StopOnError,
+		Record:            cloneWorkflowMap(event.Payload.Record),
+		Query:             cloneWorkflowMap(event.Payload.Query),
+		OldRecord:         cloneWorkflowMap(event.Payload.OldRecord),
+		StepOutputs:       cloneWorkflowMap(event.Payload.StepOutputs),
+		Variables:         cloneWorkflowMap(event.Payload.Variables),
+		Loop:              cloneWorkflowMap(event.Payload.Loop),
+		CurrentUser:       cloneWorkflowMap(event.Payload.CurrentUser),
+		IdentityKind:      event.Payload.IdentityKind,
+		UserID:            event.Payload.UserID,
+		UserRole:          event.Payload.UserRole,
+		UserRoles:         append([]string(nil), event.Payload.UserRoles...),
+		AuditUser:         workflowSnapshotAuditUser(event.Payload),
+		OutboxEventID:     event.ID,
+		IdempotencyKey:    event.Payload.IdempotencyKey,
+		WorkflowDepth:     event.Payload.WorkflowDepth,
 	}
 }
 

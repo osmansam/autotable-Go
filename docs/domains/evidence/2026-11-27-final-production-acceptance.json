@@ -1,0 +1,302 @@
+{
+  "checkedAt": "2026-11-27T21:26:58.169Z",
+  "runtime": "next-production",
+  "fixture": "real MongoDB + domain controllers/worker; local provider/DNS",
+  "checks": [
+    {
+      "name": "cold HTML and metadata",
+      "status": 200,
+      "durationMs": 461.94783299999995,
+      "lookups": 1
+    },
+    {
+      "name": "warm HTML uses cached data",
+      "status": 200,
+      "durationMs": 406.4083750000001,
+      "lookups": 1
+    },
+    {
+      "name": "onboarded customer public data via same origin",
+      "status": 200,
+      "durationMs": 436.731,
+      "lookups": 1
+    },
+    {
+      "name": "public proxy rejects management path",
+      "status": 400,
+      "durationMs": 414.7057500000001,
+      "lookups": 1
+    },
+    {
+      "name": "warm RSC",
+      "status": 200,
+      "durationMs": 457.44008299999996,
+      "lookups": 1
+    },
+    {
+      "name": "forged delivery and context headers stripped",
+      "status": 200,
+      "durationMs": 444.2439169999998,
+      "lookups": 1
+    },
+    {
+      "name": "direct internal delivery denied",
+      "status": 404,
+      "durationMs": 3.949416999999812,
+      "lookups": 0
+    },
+    {
+      "name": "unknown host",
+      "status": 404,
+      "durationMs": 204.54804200000035,
+      "lookups": 1
+    },
+    {
+      "name": "asset css",
+      "status": 200,
+      "durationMs": 5.48700000000008,
+      "lookups": 0
+    },
+    {
+      "name": "asset css",
+      "status": 200,
+      "durationMs": 2.467416000000412,
+      "lookups": 0
+    },
+    {
+      "name": "asset css",
+      "status": 200,
+      "durationMs": 2.599040999999943,
+      "lookups": 0
+    },
+    {
+      "name": "asset css",
+      "status": 200,
+      "durationMs": 1.7835409999997864,
+      "lookups": 0
+    },
+    {
+      "name": "asset js",
+      "status": 200,
+      "durationMs": 1.6634579999999914,
+      "lookups": 0
+    },
+    {
+      "name": "asset js",
+      "status": 200,
+      "durationMs": 1.7995420000002014,
+      "lookups": 0
+    },
+    {
+      "name": "asset js",
+      "status": 200,
+      "durationMs": 1.6240420000003724,
+      "lookups": 0
+    },
+    {
+      "name": "asset js",
+      "status": 200,
+      "durationMs": 1.7582500000003165,
+      "lookups": 0
+    },
+    {
+      "name": "font bypass",
+      "status": 200,
+      "durationMs": 2.8575000000000728,
+      "lookups": 0
+    },
+    {
+      "name": "canonical local image bypass",
+      "status": 200,
+      "durationMs": 15.119583000000148,
+      "lookups": 0
+    },
+    {
+      "name": "invalid image source rejected",
+      "status": 400,
+      "durationMs": 1.2980840000000171,
+      "lookups": 0
+    },
+    {
+      "name": "ACME untouched",
+      "status": 404,
+      "durationMs": 1.901459000000159,
+      "lookups": 0
+    },
+    {
+      "name": "arbitrary js suffix is gated",
+      "status": 404,
+      "durationMs": 173.0895830000004,
+      "lookups": 1
+    },
+    {
+      "name": "projectActive revoked warm HTML",
+      "status": 404,
+      "durationMs": 342.1197079999997,
+      "lookups": 1
+    },
+    {
+      "name": "projectActive revoked warm RSC",
+      "status": 404,
+      "durationMs": 337.22733400000016,
+      "lookups": 1
+    },
+    {
+      "name": "projectActive revoked API",
+      "status": 404,
+      "durationMs": 331.68958399999974,
+      "lookups": 1
+    },
+    {
+      "name": "projectActive revoked public data",
+      "status": 404,
+      "durationMs": 343.6702500000001,
+      "lookups": 1
+    },
+    {
+      "name": "projectActive restored",
+      "status": 200,
+      "durationMs": 462.8048749999998,
+      "lookups": 1
+    },
+    {
+      "name": "tenantActive revoked warm HTML",
+      "status": 404,
+      "durationMs": 448.93045900000016,
+      "lookups": 1
+    },
+    {
+      "name": "tenantActive revoked warm RSC",
+      "status": 404,
+      "durationMs": 450.5187500000002,
+      "lookups": 1
+    },
+    {
+      "name": "tenantActive revoked API",
+      "status": 404,
+      "durationMs": 450.4942920000003,
+      "lookups": 1
+    },
+    {
+      "name": "tenantActive revoked public data",
+      "status": 404,
+      "durationMs": 443.36562500000036,
+      "lookups": 1
+    },
+    {
+      "name": "tenantActive restored",
+      "status": 200,
+      "durationMs": 461.7554170000003,
+      "lookups": 1
+    },
+    {
+      "name": "outage fails closed",
+      "status": 503,
+      "durationMs": 3.304291000000376,
+      "lookups": 1
+    },
+    {
+      "name": "outage leaves assets usable",
+      "status": 200,
+      "durationMs": 1.7444169999998849,
+      "lookups": 0
+    },
+    {
+      "name": "timeout fails closed",
+      "status": 503,
+      "durationMs": 1010.0262499999999,
+      "lookups": 1
+    },
+    {
+      "name": "timeout leaves assets usable",
+      "status": 200,
+      "durationMs": 2.7534169999998994,
+      "lookups": 0
+    },
+    {
+      "name": "primary platform base",
+      "status": 200,
+      "durationMs": 292.81524999999965,
+      "lookups": 1
+    },
+    {
+      "name": "secondary platform base",
+      "status": 200,
+      "durationMs": 329.94154199999866,
+      "lookups": 1
+    },
+    {
+      "name": "custom host follows current slug",
+      "status": 200,
+      "durationMs": 464.37437500000124,
+      "lookups": 1
+    },
+    {
+      "name": "former platform slug denied",
+      "status": 404,
+      "durationMs": 186.17224999999962,
+      "lookups": 1
+    },
+    {
+      "name": "new platform slug",
+      "status": 200,
+      "durationMs": 354.27700000000004,
+      "lookups": 1
+    },
+    {
+      "name": "reused slug cannot reuse prior stable-project cache",
+      "status": 200,
+      "durationMs": 467.94966600000043,
+      "lookups": 1
+    },
+    {
+      "name": "new claim initially denied",
+      "status": 404,
+      "durationMs": 224.02404200000092,
+      "lookups": 1
+    },
+    {
+      "name": "TXT ready TLS pending denied",
+      "status": 404,
+      "durationMs": 226.27249999999913,
+      "lookups": 1
+    },
+    {
+      "name": "automatically activated custom host",
+      "status": 200,
+      "durationMs": 446.1051669999997,
+      "lookups": 1
+    },
+    {
+      "name": "alias redirects to live primary",
+      "status": 308,
+      "durationMs": 474.4773750000004,
+      "lookups": 1
+    },
+    {
+      "name": "primary renders",
+      "status": 200,
+      "durationMs": 450.7452919999996,
+      "lookups": 1
+    },
+    {
+      "name": "removed host rejected next HTML",
+      "status": 404,
+      "durationMs": 228.13270799999918,
+      "lookups": 1
+    },
+    {
+      "name": "removed host rejected next RSC",
+      "status": 404,
+      "durationMs": 221.04079199999978,
+      "lookups": 1
+    },
+    {
+      "name": "original alias remains usable",
+      "status": 200,
+      "durationMs": 461.0631659999999,
+      "lookups": 1
+    }
+  ],
+  "passed": true
+}

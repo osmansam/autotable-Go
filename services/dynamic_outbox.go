@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"github.com/osmansam/autotableGo/internal/panicguard"
 	"log/slog"
 	"strings"
 	"time"
@@ -172,12 +173,14 @@ func dispatchDynamicOutboxEventWithLease(ctx context.Context, repository dynamic
 		}
 		runCtx, cancel := context.WithTimeout(ctx, cronRootExecutionTimeout)
 		defer cancel()
-		return dispatch(runCtx, event), ctx.Err() == nil
+		return panicguard.Run("cron-workflow", func() error { return dispatch(runCtx, event) }), ctx.Err() == nil
 	}
 	dispatchCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { result <- dispatch(dispatchCtx, event) }()
+	go func() {
+		result <- panicguard.Run("outbox-dispatch", func() error { return dispatch(dispatchCtx, event) })
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -206,6 +209,11 @@ type modelsOutboxEvents interface {
 }
 
 func dispatchDynamicOutboxEvent(ctx context.Context, repository *repositories.DynamicRepository, event *models.DynamicOutboxEvent, events modelsOutboxEvents) error {
+	if event.Operation == models.DynamicOutboxOperationCronWorkflow || event.Operation == models.DynamicOutboxOperationWorkflowStep {
+		if err := checkLegacyDomainAdmission(ctx, workflowPayloadFromOutboxEvent(event), ""); err != nil {
+			return err
+		}
+	}
 	if event.Operation == models.DynamicOutboxOperationCronWorkflow {
 		return processCronWorkflowOutbox(ctx, repository, event)
 	}

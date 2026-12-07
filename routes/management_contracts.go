@@ -167,7 +167,7 @@ func validateManagementContracts(contracts []ManagementRouteContract) error {
 }
 
 func isManagementRoute(path string) bool {
-	return strings.HasPrefix(path, "/api/v1/tenant/auth") ||
+	return strings.HasPrefix(path, projectDomainsBase) || strings.HasPrefix(path, "/api/v1/tenant/auth") ||
 		strings.HasPrefix(path, "/api/v1/tenant/projects") ||
 		strings.HasPrefix(path, "/api/v1/tenant/branding") ||
 		strings.Contains(path, "/tenant-auth/") || strings.Contains(path, "/container") ||

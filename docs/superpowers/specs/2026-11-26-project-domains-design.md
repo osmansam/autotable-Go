@@ -158,6 +158,8 @@ Resolve only active domains whose tenant and project are currently active and wh
 
 Replace custom-hostname collection scanning in Ozmishow with this native resolver. The configured runtime tenant must match the resolver result before constructing a backend URL. Custom hostname requests perform a fresh authorized resolution per request, memoized within that request only. Do not introduce cross-request positive mapping caches initially: removal/deactivation must not keep serving a formerly active domain from a cached registry. Preserve existing platform-subdomain behavior and reject custom-host fallback based on query parameters or untrusted forwarded-host values.
 
+Website-to-AutoTable data requests carry expected stable tenant/project IDs alongside the slug URL. Backend scope resolution compares these IDs against the URL-resolved scope and rejects a mismatch; these optional headers only narrow access and never establish identity, select a different project, or grant a permission. This prevents slug rename/reuse between hostname resolution and a backend data fetch from crossing projects.
+
 Cached page content still requires the live host/project check before being served. A request already authorized when removal commits can finish; subsequent checks must reject the removed mapping. Cache refreshes for content/metadata are native coordination jobs with trusted server configuration and retries, not project-authored API steps. Their failure must not reactivate a domain or silently report completed cleanup.
 
 ### Resolver performance and availability acceptance

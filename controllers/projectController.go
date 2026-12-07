@@ -311,7 +311,12 @@ func readProjectContainers(ctx context.Context, tenantID, projectID string) ([]m
 	if err := cursor.All(ctx, &containers); err != nil {
 		return nil, err
 	}
-	return containers, nil
+	tenant, e1 := primitive.ObjectIDFromHex(tenantID)
+	project, e2 := primitive.ObjectIDFromHex(projectID)
+	if e1 != nil || e2 != nil {
+		return nil, fmt.Errorf("invalid template source scope")
+	}
+	return repositories.NewProjectDomainRepository(projectsCollection().Database()).FilterDomainTemplateContainers(ctx, tenant, project, containers)
 }
 
 func insertManyIfAny(ctx context.Context, collection *mongo.Collection, docs []interface{}) error {
@@ -339,6 +344,10 @@ func cloneProjectContainers(ctx context.Context, source models.Project, target m
 		return nil, err
 	}
 
+	containers, err = repositories.NewProjectDomainRepository(projectsCollection().Database()).FilterDomainTemplateContainers(ctx, source.TenantID, source.ID, containers)
+	if err != nil {
+		return nil, err
+	}
 	targetTenantOID := target.TenantID
 	targetProjectOID := target.ID
 	docs := make([]interface{}, 0, len(containers))

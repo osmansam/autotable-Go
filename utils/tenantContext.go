@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"errors"
+	"github.com/osmansam/autotableGo/internal/panicguard"
 	"strings"
 	"time"
 
@@ -19,6 +20,21 @@ var (
 	ErrProjectNotFound    = errors.New("project not found")
 	ErrProjectMismatch    = errors.New("URL project does not match authenticated project scope")
 )
+
+// Expected scope headers only restrict a URL-resolved identity. They never
+// select a project, populate authentication, or grant access. Native website
+// requests use them to prevent a slug rename/reuse race crossing projects.
+func verifyExpectedProjectScope(c *fiber.Ctx, tenantID, projectID string) error {
+	expectedTenant := c.Get("X-AutoTable-Expected-Tenant-ID")
+	expectedProject := c.Get("X-AutoTable-Expected-Project-ID")
+	if expectedTenant == "" && expectedProject == "" {
+		return nil
+	}
+	if expectedTenant == "" || expectedProject == "" || expectedTenant != tenantID || expectedProject != projectID {
+		return ErrProjectMismatch
+	}
+	return nil
+}
 
 func slugMappingCacheKey(tenantSlug, projectSlug string) string {
 	return "slug_mapping:" + tenantSlug + ":" + projectSlug
@@ -142,16 +158,19 @@ func resolveProjectFromSlugs(c *fiber.Ctx, tenantSlug, projectSlug string) (tena
 	cacheValue := tenantID + "|" + projectID
 	redisClient := configs.RedisClient
 	go func() {
-		if !configs.RedisCircuitAllow() {
-			return
-		}
-		// Cache in background to not block the request
-		if err := redisClient.Set(context.Background(), cacheKey, cacheValue, 3600*time.Second).Err(); err != nil {
-			configs.RedisCircuitRecordResult(err)
-			// Log error but don't fail the request
-			return
-		}
-		configs.RedisCircuitRecordSuccess()
+		_ = panicguard.Run("slug-cache-fill", func() error {
+			if !configs.RedisCircuitAllow() {
+				return nil
+			}
+			// Cache in background to not block the request
+			if err := redisClient.Set(context.Background(), cacheKey, cacheValue, 3600*time.Second).Err(); err != nil {
+				configs.RedisCircuitRecordResult(err)
+				// Log error but don't fail the request
+				return nil
+			}
+			configs.RedisCircuitRecordSuccess()
+			return nil
+		})
 	}()
 
 	return tenantID, projectID, nil
@@ -181,6 +200,9 @@ func GetTenantAndProjectFromSlugs(c *fiber.Ctx) (tenantID, projectID string, err
 	}
 	tenantID, projectID, err = resolveProjectFromSlugs(c, tenantSlug, projectSlug)
 	if err != nil {
+		return "", "", err
+	}
+	if err = verifyExpectedProjectScope(c, tenantID, projectID); err != nil {
 		return "", "", err
 	}
 	setResolvedProjectContext(c, tenantSlug, projectSlug, tenantID, projectID)
@@ -222,6 +244,9 @@ func GetTenantAndProjectContext(c *fiber.Ctx) (tenantID, projectID string, err e
 		if resolveErr != nil {
 			return "", "", resolveErr
 		}
+		if err := verifyExpectedProjectScope(c, urlTenantID, urlProjectID); err != nil {
+			return "", "", err
+		}
 
 		// SECURITY CHECK: URL tenant must always match authenticated tenant context.
 		if hasTokenTenant && tokenTenantID != "" && urlTenantID != tokenTenantID {
@@ -256,6 +281,9 @@ func GetTenantAndProjectContext(c *fiber.Ctx) (tenantID, projectID string, err e
 	}
 
 	// Store in locals if not already there
+	if err = verifyExpectedProjectScope(c, tenantID, projectID); err != nil {
+		return "", "", err
+	}
 	if tenantID != "" {
 		c.Locals("tenantID", tenantID)
 	}
