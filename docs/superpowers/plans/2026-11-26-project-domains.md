@@ -163,6 +163,7 @@ type DomainProvider interface {
 
 ### Task 6: Native runtime lookup and project lifecycle integration
 
+**Files:** Create `controllers/runtimeDomainController.go`, `routes/runtimeDomainRoutes.go`, `services/project_domain_routing.go`, and focused tests; modify `main.go`, `controllers/projectController.go`, `controllers/project_cleanup.go`, and project lifecycle/template tests. Add repository routing and deletion methods without restructuring unrelated project code.
 **Files:** Modify `utils/tenantContext.go` and add `utils/domain_scope_binding_test.go` for narrowing expected-ID headers. Create `controllers/runtimeDomainController.go`, `routes/runtimeDomainRoutes.go`, `services/project_domain_routing.go`, and focused tests; modify `main.go`, `controllers/projectController.go`, `controllers/project_cleanup.go`, and project lifecycle/template tests. Add repository routing and deletion methods without restructuring unrelated project code.
 
 **Interfaces:**
@@ -177,6 +178,7 @@ type DomainProvider interface {
 
 ### Task 7: Ozmishow live request gate and cached-data integration
 
+**Files:** Create `../ozmishow-nextjs/lib/native-domain-routing.ts`, `lib/domain-routing-context.ts`, and matching tests. Modify `middleware.ts`, `next.config.js`, `lib/project-domains.ts`, `lib/project-domain-sources.ts`, `lib/server-project.ts`, `lib/public-site-cache.ts`, `lib/prewarm-public-site.ts`, `app/sites-render/[siteHost]/[[...sitePath]]/page.tsx`, and affected auth/public API/canonical-host tests. Audit all current `resolveProjectAsync` call sites before retiring legacy helpers.
 **Files:** Create `../ozmishow-nextjs/lib/native-domain-routing.ts`, `lib/domain-routing-context.ts`, and matching tests. Modify `middleware.ts`, `next.config.js`, `lib/project-domains.ts`, `lib/project-domain-sources.ts`, `lib/server-project.ts`, `data/server-public-page.ts`, `data/server-published-page.ts`, `data/server-published-index.ts`, `lib/public-site-cache.ts`, `lib/prewarm-public-site.ts`, `app/sites-render/[siteHost]/[[...sitePath]]/page.tsx`, and affected auth/public API/canonical-host tests. Audit all current `resolveProjectAsync` call sites before retiring legacy helpers.
 
 **Interfaces:**

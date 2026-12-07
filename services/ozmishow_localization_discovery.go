@@ -2,11 +2,14 @@ package services
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/osmansam/autotableGo/models"
@@ -18,14 +21,17 @@ import (
 
 var ozmishowLocalizationCollections = []string{"sitePages", "visualBlocks", "reusableBlocks"}
 
-var visualNodeTextProperties = map[string][]string{
-	"heading":        {"text"},
-	"text":           {"text"},
-	"image":          {"alt"},
-	"button":         {"label"},
-	"theme-switcher": {"accessibleLabel", "labels.light", "labels.dark", "labels.system"},
-	"menu-toggle":    {"label"},
-}
+// Keep this manifest identical to Ozmishow visual-engine/localization/text-properties.json.
+//
+//go:embed ozmishow_visual_text_properties.json
+var visualTextPropertiesJSON []byte
+var visualNodeTextProperties = func() map[string][]string {
+	var result map[string][]string
+	if err := json.Unmarshal(visualTextPropertiesJSON, &result); err != nil {
+		panic(err)
+	}
+	return result
+}()
 
 var (
 	localizationPageCollection      = utils.GetPageCollectionForProject
@@ -120,13 +126,14 @@ func discoverVisualDocumentTextValues(document map[string]interface{}, keyPrefix
 		if len(properties) > 0 && strings.TrimSpace(nodeID) == "" {
 			issues = append(issues, fmt.Errorf("%s has a localizable %s node without an id", issueContext, nodeType))
 		} else {
-			for _, property := range properties {
-				text, found := nestedString(node, property)
-				if !found || strings.TrimSpace(text) == "" {
-					continue
-				}
-				key := keyPrefix + ".node." + nodeID + "." + property
-				result[key] = text
+			for _, property := range append(append([]string{}, properties...), "slideLink.accessibleLabel") {
+				discoverVisualProperty(node, strings.Split(property, "."), "", func(property, text string) {
+					if strings.TrimSpace(text) == "" {
+						return
+					}
+					key := keyPrefix + ".node." + nodeID + "." + property
+					result[key] = text
+				})
 			}
 		}
 		for _, child := range interfaceSlice(node["children"]) {
@@ -140,6 +147,32 @@ func discoverVisualDocumentTextValues(document map[string]interface{}, keyPrefix
 	}
 	visit(root)
 	return result, issues
+}
+
+// Array positions participate in keys; source hashes invalidate translations after reordering.
+func discoverVisualProperty(value interface{}, segments []string, prefix string, emit func(string, string)) {
+	if len(segments) == 0 {
+		if text, ok := value.(string); ok {
+			emit(strings.TrimSuffix(prefix, "."), text)
+		}
+		return
+	}
+	segment := segments[0]
+	if segment == "*" {
+		for index, item := range interfaceSlice(value) {
+			discoverVisualProperty(item, segments[1:], prefix+strconv.Itoa(index)+".", emit)
+		}
+		return
+	}
+	mapped, ok := stringMap(value)
+	if !ok {
+		return
+	}
+	child, ok := mapped[segment]
+	if !ok {
+		return
+	}
+	discoverVisualProperty(child, segments[1:], prefix+segment+".", emit)
 }
 
 func discoverSitePageSidebarTexts(record bson.M, resourceID string) (map[string]string, []error) {

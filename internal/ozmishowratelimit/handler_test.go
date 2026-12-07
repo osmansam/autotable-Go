@@ -174,7 +174,8 @@ func TestCorruptNonexpiringCounterFailsClosed(t *testing.T) {
 }
 func TestPoliciesPreserveCurrentBudgets(t *testing.T) {
 	want := map[string]Policy{
-		"login": {Max: 10, Window: 5 * time.Minute}, "admin": {Max: 600, Window: time.Minute}, "peer": {Max: 300, Window: time.Minute},
+		"public-report": {Max: 20, Window: time.Minute},
+		"login":         {Max: 10, Window: 5 * time.Minute}, "admin": {Max: 600, Window: time.Minute}, "peer": {Max: 300, Window: time.Minute},
 		"operation:translate": {Max: 3, Window: 10 * time.Minute}, "operation:publish": {Max: 30, Window: time.Minute},
 		"maintenance:prewarm": {Max: 2, Window: time.Minute}, "maintenance:revalidate": {Max: 30, Window: time.Minute}, "prewarm-host": {Max: 1, Window: time.Minute},
 	}

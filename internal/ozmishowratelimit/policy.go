@@ -17,7 +17,8 @@ type Result struct {
 
 func DefaultPolicies() map[string]Policy {
 	return map[string]Policy{
-		"login": {10, 5 * time.Minute}, "admin": {600, time.Minute}, "peer": {300, time.Minute},
+		"public-report": {20, time.Minute},
+		"login":         {10, 5 * time.Minute}, "admin": {600, time.Minute}, "peer": {300, time.Minute},
 		"operation:translate": {3, 10 * time.Minute}, "operation:publish": {30, time.Minute},
 		"maintenance:prewarm": {2, time.Minute}, "maintenance:revalidate": {30, time.Minute}, "prewarm-host": {1, time.Minute},
 	}
