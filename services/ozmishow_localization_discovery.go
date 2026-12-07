@@ -241,22 +241,6 @@ func discoverSitePageSidebarTexts(record bson.M, resourceID string) (map[string]
 	return result, issues
 }
 
-func nestedString(value map[string]interface{}, property string) (string, bool) {
-	var current interface{} = value
-	for _, segment := range strings.Split(property, ".") {
-		mapped, ok := stringMap(current)
-		if !ok {
-			return "", false
-		}
-		current, ok = mapped[segment]
-		if !ok {
-			return "", false
-		}
-	}
-	text, ok := current.(string)
-	return text, ok
-}
-
 func interfaceSlice(value interface{}) []interface{} {
 	switch typed := value.(type) {
 	case bson.A:

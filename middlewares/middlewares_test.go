@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
@@ -320,29 +321,41 @@ func TestConfiguredRateLimits(t *testing.T) {
 	}
 	for _, tt := range minutePolicies {
 		t.Run(tt.name, func(t *testing.T) {
-			app := fiber.New()
-			app.Get("/", tt.handler, func(c *fiber.Ctx) error {
-				return c.SendStatus(http.StatusNoContent)
-			})
+			synctest.Test(t, func(t *testing.T) {
+				// Keep every request in the same fixed window, even across a real
+				// minute boundary. The Redis client and server belong to this clock.
+				server := miniredis.RunT(t)
+				previousClient := configs.RedisClient
+				client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+				configs.RedisClient = client
+				t.Cleanup(func() {
+					_ = client.Close()
+					configs.RedisClient = previousClient
+				})
+				app := fiber.New()
+				app.Get("/", tt.handler, func(c *fiber.Ctx) error {
+					return c.SendStatus(http.StatusNoContent)
+				})
 
-			for request := 1; request <= tt.allowed; request++ {
+				for request := 1; request <= tt.allowed; request++ {
+					resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
+					if err != nil || resp.StatusCode != http.StatusNoContent {
+						t.Fatalf("request %d response = %#v, error = %v", request, resp, err)
+					}
+					if got := resp.Header.Get("X-RateLimit-Limit"); got != tt.wantHourly {
+						t.Fatalf("X-RateLimit-Limit = %q, want %q", got, tt.wantHourly)
+					}
+				}
+
 				resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
-				if err != nil || resp.StatusCode != http.StatusNoContent {
-					t.Fatalf("request %d response = %#v, error = %v", request, resp, err)
+				if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+					t.Fatalf("over-limit response = %#v, error = %v", resp, err)
 				}
-				if got := resp.Header.Get("X-RateLimit-Limit"); got != tt.wantHourly {
-					t.Fatalf("X-RateLimit-Limit = %q, want %q", got, tt.wantHourly)
+				body, _ := io.ReadAll(resp.Body)
+				if !strings.Contains(string(body), `"rateLimitId":"`+tt.wantRateLimitID+`"`) {
+					t.Fatalf("response body = %s", body)
 				}
-			}
-
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
-			if err != nil || resp.StatusCode != http.StatusTooManyRequests {
-				t.Fatalf("over-limit response = %#v, error = %v", resp, err)
-			}
-			body, _ := io.ReadAll(resp.Body)
-			if !strings.Contains(string(body), `"rateLimitId":"`+tt.wantRateLimitID+`"`) {
-				t.Fatalf("response body = %s", body)
-			}
+			})
 		})
 	}
 }
