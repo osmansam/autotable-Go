@@ -50,8 +50,7 @@ func workflowHTTPAuditResponse(req *http.Request, status int, body string) *http
 // Return deterministic DNS answers without depending on the network or machine hosts file.
 func workflowHTTPAuditUseDNS(t *testing.T, address [4]byte) {
 	t.Helper()
-	original := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+	useTestDNSDial(t, func(context.Context, string, string) (net.Conn, error) {
 		client, server := net.Pipe()
 		go func() {
 			defer server.Close()
@@ -87,8 +86,7 @@ func workflowHTTPAuditUseDNS(t *testing.T, address [4]byte) {
 			_, _ = server.Write(append(size[:], packet...))
 		}()
 		return client, nil
-	}}
-	t.Cleanup(func() { net.DefaultResolver = original })
+	})
 }
 
 func TestWorkflowHTTPAuditStopsRedirectLoops(t *testing.T) {
