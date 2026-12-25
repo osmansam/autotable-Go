@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -110,11 +111,18 @@ func GetRuntimeTranslations(c *fiber.Ctx) error {
 	if locale == project.SourceLocale || !containsLocale(project.EnabledLocales, locale) {
 		return c.JSON(fiber.Map{"data": []runtimeTranslationResource{}})
 	}
-	entries, err := repositories.NewLocalizationRepository().ListTranslations(c.Context(), tenantOID, projectOID, locale)
+	body, err := utils.CachedRuntimeTranslations(c.UserContext(), tenantID, projectID, locale, func(ctx context.Context) ([]byte, error) {
+		entries, err := repositories.NewLocalizationRepository().ListRuntimeTranslations(ctx, tenantOID, projectOID, locale)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(fiber.Map{"data": runtimeTranslationResources(entries)})
+	})
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to load translations"})
 	}
-	return c.JSON(fiber.Map{"data": runtimeTranslationResources(entries)})
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	return c.Send(body)
 }
 
 func SaveRuntimeLocalePreference(c *fiber.Ctx) error {
