@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DeploymentEnvironmentTests(unittest.TestCase):
-    def render_environment(self, credential_key, limiter_secret="", limiter_password="", previous_secret="", collaboration=None):
+    def render_environment(self, credential_key, limiter_secret="", limiter_password="", previous_secret="", collaboration=None, domains=None):
         workflow = (ROOT / ".github/workflows/production.yml").read_text()
         step = workflow.split("      - name: Create .env file\n", 1)[1].split("\n      - name:", 1)[0]
         bindings, script = step.split("        run: |\n", 1)
@@ -31,12 +31,18 @@ class DeploymentEnvironmentTests(unittest.TestCase):
             "INVITATION_SMTP_HOST", "INVITATION_SMTP_PORT", "INVITATION_SMTP_TLS_MODE", "INVITATION_SMTP_FROM",
             "INVITATION_SMTP_USERNAME", "INVITATION_SMTP_PASSWORD", "INVITATION_PANEL_URL",
             "INVITATION_DELIVERY_KEYS_JSON", "INVITATION_DELIVERY_ACTIVE_KEY_ID",
+            "AUTOTABLE_DOMAINS_ENABLED", "AUTOTABLE_DOMAIN_TARGETS", "AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS",
+            "NATIVE_VERCEL_TOKEN", "WEBSITE_RUNTIME_TOKEN",
         )})
         secrets.update(collaboration or {})
+        secrets.update(domains or {})
         environment = {"PATH": os.environ["PATH"]}
         for variable, secret in re.findall(r"(DEPLOY_\w+): \$\{\{ secrets\.(\w+) \}\}", bindings):
             environment[variable] = secrets.get(secret, "synthetic-value")
         with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary) / "scripts"
+            scripts.mkdir()
+            shutil.copyfile(ROOT / "scripts/write-website-hosting-env.py", scripts / "write-website-hosting-env.py")
             result = subprocess.run(
                 ["bash", "-e", "-c", textwrap.dedent(script)],
                 cwd=temporary, env=environment, capture_output=True, text=True,
@@ -129,6 +135,84 @@ class DeploymentEnvironmentTests(unittest.TestCase):
         result, _ = self.render_environment("key", collaboration={"INVITATION_SMTP_PASSWORD": "private\nCOLLABORATION_MEMBERS_ENABLED=true"})
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("private", result.stdout + result.stderr)
+
+    def test_native_website_secrets_reach_deployed_environment_safely(self):
+        settings = {
+            "AUTOTABLE_DOMAINS_ENABLED": "true",
+            "AUTOTABLE_DOMAIN_TARGETS": '[{"id":"website","provider":"vercel","projectId":"prj_sites","tokenEnv":"NATIVE_VERCEL_TOKEN","allTenants":true,"baseDomains":["sites.example.com"]}]',
+            "AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS": '[{"id":"runtime","targetId":"website","tokenEnv":"WEBSITE_RUNTIME_TOKEN","allTenants":true}]',
+            "NATIVE_VERCEL_TOKEN": "provider$private#token-with-quotes-'and-\\",
+            "WEBSITE_RUNTIME_TOKEN": "runtime$private#token-with-at-least-32-characters",
+        }
+        result, content = self.render_environment("key", domains=settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = dict(line.split("=", 1) for line in content.splitlines())
+        for key, expected in settings.items():
+            self.assertIn(key, rendered)
+            self.assertEqual(json.loads(rendered[key]).replace("$$", "$"), expected)
+            self.assertNotIn(expected, result.stdout + result.stderr)
+
+    def test_enabled_native_websites_require_runtime_credentials_before_deploy(self):
+        result, _ = self.render_environment("key", domains={"AUTOTABLE_DOMAINS_ENABLED": "true"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AUTOTABLE_DOMAIN", result.stderr)
+
+    def test_native_website_hosting_remains_disabled_when_unconfigured(self):
+        result, content = self.render_environment("key")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('AUTOTABLE_DOMAINS_ENABLED="false"\n', content)
+
+    def native_hosting_settings(self):
+        return {
+            "AUTOTABLE_DOMAINS_ENABLED": "true",
+            "AUTOTABLE_DOMAIN_TARGETS": '[{"id":"website","provider":"vercel","projectId":"prj_sites","tokenEnv":"NATIVE_VERCEL_TOKEN","allTenants":true,"baseDomains":["sites.example.com"]}]',
+            "AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS": '[{"id":"runtime","targetId":"website","tokenEnv":"WEBSITE_RUNTIME_TOKEN","allTenants":true}]',
+            "NATIVE_VERCEL_TOKEN": "provider-private-secret-at-least-32-characters",
+            "WEBSITE_RUNTIME_TOKEN": "runtime-private-secret-at-least-32-characters",
+        }
+
+    def test_native_provider_and_runtime_references_cannot_be_interchanged(self):
+        for key, wrong in (("AUTOTABLE_DOMAIN_TARGETS", "WEBSITE_RUNTIME_TOKEN"), ("AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS", "NATIVE_VERCEL_TOKEN")):
+            with self.subTest(key=key):
+                settings = self.native_hosting_settings()
+                rows = json.loads(settings[key]); rows[0]["tokenEnv"] = wrong; settings[key] = json.dumps(rows)
+                result, _ = self.render_environment("key", domains=settings)
+                self.assertNotEqual(result.returncode, 0)
+                for secret in (settings["NATIVE_VERCEL_TOKEN"], settings["WEBSITE_RUNTIME_TOKEN"]):
+                    self.assertNotIn(secret, result.stdout + result.stderr)
+
+    def test_native_provider_and_runtime_secrets_must_be_distinct(self):
+        settings = self.native_hosting_settings(); settings["WEBSITE_RUNTIME_TOKEN"] = settings["NATIVE_VERCEL_TOKEN"]
+        result, _ = self.render_environment("key", domains=settings)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(settings["NATIVE_VERCEL_TOKEN"], result.stdout + result.stderr)
+
+    def test_invalid_native_scopes_fail_before_shipping(self):
+        for key, patch in (
+            ("AUTOTABLE_DOMAIN_TARGETS", {"baseDomains": []}),
+            ("AUTOTABLE_DOMAIN_TARGETS", {"tenantIds": {}}),
+            ("AUTOTABLE_DOMAIN_TARGETS", {"tenantIds": ["111111111111111111111111"]}),
+            ("AUTOTABLE_DOMAIN_TARGETS", {"allTenants": False}),
+            ("AUTOTABLE_DOMAIN_TARGETS", {"projectID": "incorrect-field"}),
+            ("AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS", {"allTenants": False}),
+            ("AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS", {"tenantId": "invalid"}),
+        ):
+            with self.subTest(key=key, patch=patch):
+                settings = self.native_hosting_settings()
+                values = json.loads(settings[key]); values[0].update(patch); settings[key] = json.dumps(values)
+                result, _ = self.render_environment("key", domains=settings)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_invalid_native_target_bindings_stop_deployment(self):
+        for key, rows in (
+            ("AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS", [{"id":"runtime","targetId":"unknown","tokenEnv":"WEBSITE_RUNTIME_TOKEN","allTenants":True}]),
+            ("AUTOTABLE_DOMAIN_TARGETS", [{"tokenEnv":"NATIVE_VERCEL_TOKEN"}]),
+            ("AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS", [{"tokenEnv":"WEBSITE_RUNTIME_TOKEN"}]),
+        ):
+            with self.subTest(key=key,rows=rows):
+                settings = self.native_hosting_settings(); settings[key] = json.dumps(rows)
+                result, _ = self.render_environment("key", domains=settings)
+                self.assertNotEqual(result.returncode, 0)
 
 
 class DeploymentTests(unittest.TestCase):

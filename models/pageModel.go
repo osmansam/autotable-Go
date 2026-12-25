@@ -315,6 +315,7 @@ type TableDragConfig struct {
 
 // TableComponentConfig keeps table-specific configuration on page table components.
 type TableComponentConfig struct {
+	Theme                    map[string]interface{}           `bson:"theme,omitempty" json:"theme,omitempty"`
 	ActionsColumnLabel       string                           `bson:"actionsColumnLabel,omitempty" json:"actionsColumnLabel,omitempty"`
 	SearchPlaceholder        string                           `bson:"searchPlaceholder,omitempty" json:"searchPlaceholder,omitempty"`
 	DataMode                 string                           `bson:"dataMode,omitempty" json:"dataMode,omitempty"`
@@ -710,6 +711,7 @@ type PageNavigatorConfig struct {
 
 // PageModel represents a page with hierarchical structure, auth, and layout
 type PageModel struct {
+	Theme           map[string]interface{}   `bson:"theme,omitempty" json:"theme,omitempty"`
 	Requests        []PageRequestDefinition  `bson:"requests,omitempty" json:"requests,omitempty"`
 	ID              primitive.ObjectID       `bson:"_id,omitempty" json:"id,omitempty"`
 	Name            string                   `bson:"name" json:"name" validate:"required"`

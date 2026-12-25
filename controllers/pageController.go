@@ -53,6 +53,7 @@ func pageUpdateDocument(page models.PageModel, body []byte) (bson.M, error) {
 		return nil, err
 	}
 
+	updateDoc := bson.M{"$set": updateSet}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err == nil {
 		if _, ok := raw["requests"]; ok {
@@ -61,9 +62,13 @@ func pageUpdateDocument(page models.PageModel, body []byte) (bson.M, error) {
 		if _, ok := raw["filters"]; ok {
 			updateSet["filters"] = page.Filters
 		}
+		if _, ok := raw["theme"]; ok && len(page.Theme) == 0 {
+			delete(updateSet, "theme")
+			updateDoc["$unset"] = bson.M{"theme": ""}
+		}
 	}
 
-	return bson.M{"$set": updateSet}, nil
+	return updateDoc, nil
 }
 
 func sendPageRuntimeValidationError(c *fiber.Ctx, validationErr error) error {

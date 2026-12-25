@@ -33,6 +33,9 @@ func NewProjectDomainWorker(repo *repositories.ProjectDomainRepository, provider
 func (w *ProjectDomainWorker) target(d models.ProjectDomain) (models.DomainDeploymentTarget, bool) {
 	for _, target := range w.config.Targets {
 		if target.ID == d.DeploymentTargetID {
+			if target.AllTenants && !d.TenantID.IsZero() {
+				return target, true
+			}
 			for _, tenant := range target.TenantIDs {
 				if tenant == d.TenantID {
 					return target, true

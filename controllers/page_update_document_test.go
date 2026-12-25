@@ -119,3 +119,52 @@ func TestPageUpdateDocumentIncludesTableNestedRows(t *testing.T) {
 		t.Fatalf("nestedRows.field = %#v, want product", nestedRows["field"])
 	}
 }
+
+func TestPageUpdateDocumentRoundTripsAndClearsThemes(t *testing.T) {
+	rawSet := []byte(`{"name":"Accounts","theme":{"preset":"executive","mode":"system","allowPersonalization":true,"page":{"accent":"#115e59"}},"sections":[{"type":"component","component":{"id":"t1","type":"table","table":{"theme":{"preset":"night","mode":"dark","table":{"zebra":true}}}}}]}`)
+	var page models.PageModel
+	if err := json.Unmarshal(rawSet, &page); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	doc, err := pageUpdateDocument(page, rawSet)
+	if err != nil {
+		t.Fatalf("pageUpdateDocument() error = %v", err)
+	}
+	updateSet := doc["$set"].(bson.M)
+	pageTheme, ok := updateSet["theme"].(bson.M)
+	if !ok || pageTheme["preset"] != "executive" || pageTheme["mode"] != "system" {
+		t.Fatalf("page theme = %#v, want executive/system", updateSet["theme"])
+	}
+	sections := updateSet["sections"].(bson.A)
+	table := sections[0].(bson.M)["component"].(bson.M)["table"].(bson.M)
+	tableTheme, ok := table["theme"].(bson.M)
+	if !ok || tableTheme["preset"] != "night" || tableTheme["mode"] != "dark" {
+		t.Fatalf("table theme = %#v, want night/dark", table["theme"])
+	}
+
+	rawClear := []byte(`{"name":"Accounts","theme":null}`)
+	var cleared models.PageModel
+	if err := json.Unmarshal(rawClear, &cleared); err != nil {
+		t.Fatalf("json.Unmarshal(clear) error = %v", err)
+	}
+	clearDoc, err := pageUpdateDocument(cleared, rawClear)
+	if err != nil {
+		t.Fatalf("pageUpdateDocument(clear) error = %v", err)
+	}
+	if _, exists := clearDoc["$set"].(bson.M)["theme"]; exists {
+		t.Fatal("cleared theme should not remain in $set")
+	}
+	unset, ok := clearDoc["$unset"].(bson.M)
+	if !ok || unset["theme"] != "" {
+		t.Fatalf("$unset = %#v, want theme unset", clearDoc["$unset"])
+	}
+
+	rawOmit := []byte(`{"name":"Accounts"}`)
+	omitDoc, err := pageUpdateDocument(models.PageModel{Name: "Accounts"}, rawOmit)
+	if err != nil {
+		t.Fatalf("pageUpdateDocument(omit) error = %v", err)
+	}
+	if _, hasUnset := omitDoc["$unset"]; hasUnset {
+		t.Fatalf("omitting theme should not emit $unset: %#v", omitDoc["$unset"])
+	}
+}

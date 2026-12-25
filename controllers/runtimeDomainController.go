@@ -48,7 +48,7 @@ func runtimeDomainRequest(c *fiber.Ctx, project bool) error {
 	defer cancel()
 	var result *models.DomainRouting
 	if project {
-		result, err = s.ResolveProjectDomainRouting(ctx, principal, c.Query("projectSlug"))
+		result, err = s.ResolveProjectDomainRouting(ctx, principal, c.Query("projectSlug"), c.Query("tenantSlug"))
 	} else {
 		result, err = s.ResolveDomainRouting(ctx, principal, c.Query("hostname"))
 	}

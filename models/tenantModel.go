@@ -85,6 +85,8 @@ type Tenant struct {
 PROJECT (belongs to a tenant)
 */
 type Project struct {
+	Website               bool               `bson:"website,omitempty" json:"website,omitempty"`
+	WebsiteURL            string             `bson:"websiteUrl,omitempty" json:"websiteUrl,omitempty"`
 	PrimaryDomainID       primitive.ObjectID `bson:"primaryDomainId,omitempty" json:"primaryDomainId,omitempty"`
 	DomainVersion         int64              `bson:"domainVersion,omitempty" json:"-"`
 	DomainDeletionPending bool               `bson:"domainDeletionPending,omitempty" json:"-"`

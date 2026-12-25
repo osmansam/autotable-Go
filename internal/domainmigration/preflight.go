@@ -73,6 +73,12 @@ func validOperator(operator, reason string) bool {
 	return strings.TrimSpace(operator) != "" && strings.TrimSpace(reason) != "" && len(operator) <= 200 && len(reason) <= 2000
 }
 func allowedTenant(target models.DomainDeploymentTarget, tenant primitive.ObjectID) bool {
+	if tenant.IsZero() {
+		return false
+	}
+	if target.AllTenants {
+		return true
+	}
 	for _, id := range target.TenantIDs {
 		if id == tenant {
 			return true
@@ -91,8 +97,11 @@ func activeScope(ctx context.Context, db *mongo.Database, tenant, project primit
 	return p, nil
 }
 func validateTarget(t models.DomainDeploymentTarget) error {
-	if t.ID == "" || t.Provider != "vercel" || !strings.HasPrefix(t.ProjectID, "prj_") || t.TokenEnv == "" || len(t.TenantIDs) == 0 || len(t.BaseDomains) == 0 {
+	if t.ID == "" || t.Provider != "vercel" || !strings.HasPrefix(t.ProjectID, "prj_") || t.TokenEnv == "" || (!t.AllTenants && len(t.TenantIDs) == 0) || len(t.BaseDomains) == 0 {
 		return fmt.Errorf("explicit Vercel target binding, secret reference, tenants and platform bases are required")
+	}
+	if t.AllTenants && len(t.TenantIDs) > 0 {
+		return fmt.Errorf("shared targets must omit tenantIds")
 	}
 	for _, base := range t.BaseDomains {
 		host, err := services.NormalizeDomainHostname(base, nil)

@@ -51,6 +51,9 @@ jobs:
           DEPLOY_TENANT_JWT_SECRET: ${{ secrets.TENANT_JWT_SECRET }}
           DEPLOY_OBSERVABILITY_TOKEN: ${{ secrets.OBSERVABILITY_TOKEN }}
           DEPLOY_EXTERNAL_API_CREDENTIAL_KEY: ${{ secrets.EXTERNAL_API_CREDENTIAL_KEY }}
+          DEPLOY_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DEPLOY_OPENAI_TRANSLATION_MODEL: ${{ secrets.OPENAI_TRANSLATION_MODEL }}
+          DEPLOY_OPENAI_WEBSITE_MODEL: ${{ secrets.OPENAI_WEBSITE_MODEL }}
           DEPLOY_COLLABORATION_MEMBERS_ENABLED: ${{ secrets.COLLABORATION_MEMBERS_ENABLED }}
           DEPLOY_COLLABORATION_INVITATIONS_ENABLED: ${{ secrets.COLLABORATION_INVITATIONS_ENABLED }}
           DEPLOY_COLLABORATION_RECOVERY_ENABLED: ${{ secrets.COLLABORATION_RECOVERY_ENABLED }}
@@ -63,6 +66,11 @@ jobs:
           DEPLOY_INVITATION_PANEL_URL: ${{ secrets.INVITATION_PANEL_URL }}
           DEPLOY_INVITATION_DELIVERY_KEYS_JSON: ${{ secrets.INVITATION_DELIVERY_KEYS_JSON }}
           DEPLOY_INVITATION_DELIVERY_ACTIVE_KEY_ID: ${{ secrets.INVITATION_DELIVERY_ACTIVE_KEY_ID }}
+          DEPLOY_AUTOTABLE_DOMAINS_ENABLED: ${{ secrets.AUTOTABLE_DOMAINS_ENABLED }}
+          DEPLOY_AUTOTABLE_DOMAIN_TARGETS: ${{ secrets.AUTOTABLE_DOMAIN_TARGETS }}
+          DEPLOY_AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS: ${{ secrets.AUTOTABLE_DOMAIN_RUNTIME_CREDENTIALS }}
+          DEPLOY_NATIVE_VERCEL_TOKEN: ${{ secrets.NATIVE_VERCEL_TOKEN }}
+          DEPLOY_WEBSITE_RUNTIME_TOKEN: ${{ secrets.WEBSITE_RUNTIME_TOKEN }}
           DEPLOY_OZMISHOW_SERVICE_SECRET: ${{ secrets.OZMISHOW_RATE_LIMIT_SERVICE_SECRET }}
           DEPLOY_OZMISHOW_PREVIOUS_SECRET: ${{ secrets.OZMISHOW_RATE_LIMIT_PREVIOUS_SECRET }}
           DEPLOY_OZMISHOW_REDIS_PASSWORD: ${{ secrets.OZMISHOW_RATE_LIMIT_REDIS_PASSWORD }}
@@ -112,7 +120,7 @@ jobs:
           OZMISHOW_RATE_LIMIT_PREVIOUS_SECRET=$DEPLOY_OZMISHOW_PREVIOUS_SECRET
           OZMISHOW_RATE_LIMIT_REDIS_PASSWORD=$DEPLOY_OZMISHOW_REDIS_PASSWORD
           EOF
-          # Quote collaboration values for Compose; retain JSON, passwords and
+          # Quote structured configuration and credentials for Compose; retain JSON, passwords and
           # literal dollar signs without expanding them in the shell or Compose.
           python3 - <<'PY'
           import json
@@ -121,6 +129,7 @@ jobs:
 
           keys = (
               "OBSERVABILITY_TOKEN",
+              "OPENAI_API_KEY", "OPENAI_TRANSLATION_MODEL", "OPENAI_WEBSITE_MODEL",
               "COLLABORATION_MEMBERS_ENABLED", "COLLABORATION_INVITATIONS_ENABLED", "COLLABORATION_RECOVERY_ENABLED",
               "INVITATION_SMTP_HOST", "INVITATION_SMTP_PORT", "INVITATION_SMTP_TLS_MODE", "INVITATION_SMTP_FROM",
               "INVITATION_SMTP_USERNAME", "INVITATION_SMTP_PASSWORD", "INVITATION_PANEL_URL",
@@ -138,6 +147,7 @@ jobs:
           with open(".env", "a", encoding="utf-8") as target:
               target.writelines(lines)
           PY
+          python3 scripts/write-website-hosting-env.py --output .env
           chmod 600 .env
 
       - name: Deploy to Digital Ocean
