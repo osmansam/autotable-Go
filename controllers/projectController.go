@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/osmansam/autotableGo/internal/websitestarter"
 	"log"
 	"net/http"
 	"regexp"
@@ -24,6 +25,7 @@ import (
 
 // CreateProjectInput represents the project creation payload
 type CreateProjectInput struct {
+	Website                       bool              `json:"website,omitempty"`
 	ExternalAPICredentialIDs      []string          `json:"externalAPICredentialIds,omitempty"`
 	ExternalAPICredentialBindings map[string]string `json:"externalAPICredentialBindings,omitempty"`
 	Name                          string            `json:"name" validate:"required,min=2,max=100"`
@@ -48,7 +50,15 @@ type UpdateProjectTemplateInput struct {
 const (
 	projectTemplateScopeTenant = "tenant"
 	projectTemplateScopeGlobal = "global"
+
+	// Creation is bounded to 10s plus 20s of rollback. Anything still initializing
+	// after this belongs to a stopped server or a failed rollback.
+	abandonedProjectCreateAge = 2 * time.Minute
 )
+
+func projectCreateAbandoned(project models.Project, now time.Time) bool {
+	return project.Initializing && now.Sub(project.CreatedAt) > abandonedProjectCreateAge
+}
 
 type projectCloneIDMap map[string]map[primitive.ObjectID]primitive.ObjectID
 
@@ -113,6 +123,7 @@ func projectTemplateVisibilityFilter(tenantOID primitive.ObjectID) bson.M {
 	return bson.M{
 		"isTemplate": true,
 		"isActive":   true,
+		"website":    bson.M{"$ne": true},
 		"$or": bson.A{
 			bson.M{"tenantId": tenantOID, "templateScope": projectTemplateScopeTenant},
 			bson.M{"templateScope": projectTemplateScopeGlobal},
@@ -121,7 +132,8 @@ func projectTemplateVisibilityFilter(tenantOID primitive.ObjectID) bson.M {
 }
 
 func projectTemplateVisibleToTenant(project models.Project, tenantOID primitive.ObjectID) bool {
-	if !project.IsActive || !project.IsTemplate {
+	// Website content is bound to its own slug and address, so it cannot be cloned.
+	if !project.IsActive || !project.IsTemplate || project.Website {
 		return false
 	}
 	if project.TemplateScope == projectTemplateScopeGlobal {
@@ -224,7 +236,7 @@ func remapCopiedObjectIDReferences(doc bson.M, container models.ContainerModel, 
 }
 
 // createDefaultSchemas creates the default 'role' and 'auth' schemas for a new project
-func createDefaultSchemas(ctx context.Context, tenantID, projectID string) error {
+func createDefaultSchemas(ctx context.Context, tenantID, projectID string, website ...bool) error {
 	// Get the containers collection for this project
 	containersCollectionName := GetCollectionNameForProject(tenantID, projectID, "containers")
 	containersCollection := projectsCollection().Database().Collection(containersCollectionName)
@@ -266,6 +278,10 @@ func createDefaultSchemas(ctx context.Context, tenantID, projectID string) error
 		Workflows:        []models.DynamicWorkflow{},
 		DynamicApis:      []models.DynamicApiModel{},
 		Indexes:          []models.Index{},
+	}
+
+	if len(website) > 0 && website[0] {
+		roleContainer.Routes = websitestarter.AdministratorRoutes(roleContainer.Routes)
 	}
 
 	if err := utils.EnsureIndexes(ctx, &roleContainer, tenantID, projectID); err != nil {
@@ -575,6 +591,10 @@ func CreateProject(c *fiber.Ctx) error {
 		})
 	}
 
+	if input.Website && (input.TemplateProjectID != "" || input.IncludeTemplateItems != nil || len(input.ExternalAPICredentialIDs) > 0 || len(input.ExternalAPICredentialBindings) > 0) {
+		return c.Status(400).JSON(responses.GeneralResponse{Status: 400, Message: "Website creation uses the clean web-template starter and cannot include another template or external credentials"})
+	}
+
 	// Get user context from middleware
 	tenantID := c.Locals("tenantID").(string)
 	userID := c.Locals("tenantUserID").(string)
@@ -609,6 +629,27 @@ func CreateProject(c *fiber.Ctx) error {
 		})
 	}
 
+	var websiteURL string
+	if input.Website {
+		if !tenant.IsActive {
+			return c.Status(403).JSON(responses.GeneralResponse{Status: 403, Message: "An active tenant is required to create a website"})
+		}
+		websiteURL, err = nativeDomainRoutingService.Load().PrepareWebsiteURL(ctx, tenant.Slug, input.Slug)
+		if err != nil {
+			status, message := 503, "Shared website hosting is not configured"
+			var data *fiber.Map
+			var setup *services.WebsiteHostingError
+			if errors.As(err, &setup) {
+				message = setup.Message
+				data = &fiber.Map{"code": setup.Code}
+			}
+			if errors.Is(err, services.ErrDomainInvalid) {
+				status, message = 400, "Website tenant and project slugs must form a DNS label of at most 63 characters"
+			}
+			return c.Status(status).JSON(responses.GeneralResponse{Status: status, Message: message, Data: data})
+		}
+	}
+
 	// Check if slug is unique within tenant
 	var existingProject models.Project
 	err = projectsCollection().FindOne(ctx, bson.M{
@@ -616,6 +657,16 @@ func CreateProject(c *fiber.Ctx) error {
 		"slug":     input.Slug,
 	}).Decode(&existingProject)
 
+	if err == nil && existingProject.Initializing {
+		if !projectCreateAbandoned(existingProject, time.Now()) {
+			return c.Status(http.StatusConflict).JSON(responses.GeneralResponse{Status: http.StatusConflict, Message: "A project with this slug is still being created. Please try again in a few minutes"})
+		}
+		if cleanupErr := rollbackProjectCreateFromDatabase(ctx, projectsCollection().Database(), tenantOID, existingProject.ID); cleanupErr != nil {
+			log.Printf("Failed to clear abandoned project %s: %v", existingProject.ID.Hex(), cleanupErr)
+			return c.Status(503).JSON(responses.GeneralResponse{Status: 503, Message: "An earlier unfinished project could not be cleared; please retry"})
+		}
+		err = mongo.ErrNoDocuments
+	}
 	if err == nil {
 		return c.Status(http.StatusConflict).JSON(responses.GeneralResponse{
 			Status:  http.StatusConflict,
@@ -690,6 +741,7 @@ func CreateProject(c *fiber.Ctx) error {
 
 	// Create project
 	newProject := models.Project{
+		Website: input.Website, WebsiteURL: websiteURL,
 		Initializing: true,
 		ID:           primitive.NewObjectID(),
 		TenantID:     tenantOID,
@@ -703,6 +755,9 @@ func CreateProject(c *fiber.Ctx) error {
 	}
 
 	_, err = projectsCollection().InsertOne(ctx, newProject)
+	if mongo.IsDuplicateKeyError(err) {
+		return c.Status(http.StatusConflict).JSON(responses.GeneralResponse{Status: http.StatusConflict, Message: "Project with this slug already exists in this tenant"})
+	}
 	if err != nil {
 		log.Printf("Failed to create project: %v", err)
 		return c.Status(http.StatusInternalServerError).JSON(responses.GeneralResponse{
@@ -784,14 +839,24 @@ func CreateProject(c *fiber.Ctx) error {
 		}
 	} else {
 		// Create default schemas (role and auth)
-		err = createDefaultSchemas(ctx, tenantID, newProject.ID.Hex())
+		err = createDefaultSchemas(ctx, tenantID, newProject.ID.Hex(), input.Website)
 		if err != nil {
+			if input.Website {
+				return c.Status(503).JSON(responses.GeneralResponse{Status: 503, Message: "Failed to initialize website authentication"})
+			}
 			log.Printf("Warning: Failed to create default schemas: %v", err)
 			// Don't fail the project creation, just log the warning
 			// The schemas can be created manually later if needed
 		}
 		if err := repositories.NewDynamicRepository().EnsureNotificationIndexes(ctx, tenantID, newProject.ID.Hex()); err != nil {
 			log.Printf("Warning: Failed to create notification indexes: %v", err)
+		}
+	}
+
+	if input.Website {
+		if err = installWebsiteStarter(ctx, projectsCollection().Database(), newProject); err != nil {
+			log.Printf("Failed to install website starter: %v", err)
+			return c.Status(503).JSON(responses.GeneralResponse{Status: 503, Message: "Failed to initialize the website starter; please retry"})
 		}
 	}
 
@@ -909,6 +974,16 @@ func UpdateProjectTemplate(c *fiber.Ctx) error {
 			Message: "Invalid request body",
 			Data:    &fiber.Map{"error": err.Error()},
 		})
+	}
+
+	if input.IsTemplate {
+		websites, err := projectsCollection().CountDocuments(ctx, bson.M{"_id": projectOID, "tenantId": tenantOID, "website": true})
+		if err != nil {
+			return c.Status(http.StatusInternalServerError).JSON(responses.GeneralResponse{Status: http.StatusInternalServerError, Message: "Failed to update project template"})
+		}
+		if websites > 0 {
+			return c.Status(http.StatusConflict).JSON(responses.GeneralResponse{Status: http.StatusConflict, Message: "A website cannot be used as a template. Use Create website to start a new one"})
+		}
 	}
 
 	result, err := projectsCollection().UpdateOne(
@@ -1097,6 +1172,10 @@ func UpdateProject(c *fiber.Ctx) error {
 		})
 	}
 
+	if existingProject.Website && input.Slug != nil && *input.Slug != existingProject.Slug {
+		return c.Status(409).JSON(responses.GeneralResponse{Status: 409, Message: "A website project slug cannot be changed after its address is provisioned"})
+	}
+
 	// Build update document
 	updateDoc := bson.M{
 		"updatedAt": time.Now(),
@@ -1155,6 +1234,9 @@ func UpdateProject(c *fiber.Ctx) error {
 		result, err = projectsCollection().UpdateOne(ctx, bson.M{"_id": projectOID, "tenantId": tenantOID}, bson.M{"$set": updateDoc})
 	}
 
+	if mongo.IsDuplicateKeyError(err) {
+		return c.Status(http.StatusConflict).JSON(responses.GeneralResponse{Status: http.StatusConflict, Message: "Another project with this slug already exists"})
+	}
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(responses.GeneralResponse{
 			Status:  http.StatusInternalServerError,

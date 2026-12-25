@@ -95,6 +95,7 @@ func DefaultDomainPolicy() DomainPolicy {
 
 // Configuration-only types must never be returned as management/runtime DTOs.
 type DomainDeploymentTarget struct {
+	AllTenants  bool                 `json:"allTenants,omitempty"`
 	ID          string               `json:"id"`
 	Provider    string               `json:"provider"`
 	ProjectID   string               `json:"projectId"`
@@ -105,10 +106,11 @@ type DomainDeploymentTarget struct {
 	BaseDomains []string             `json:"baseDomains"`
 }
 type DomainRuntimeCredential struct {
-	ID       string             `json:"id"`
-	TargetID string             `json:"targetId"`
-	TenantID primitive.ObjectID `json:"tenantId"`
-	TokenEnv string             `json:"tokenEnv"`
+	AllTenants bool               `json:"allTenants,omitempty"`
+	ID         string             `json:"id"`
+	TargetID   string             `json:"targetId"`
+	TenantID   primitive.ObjectID `json:"tenantId"`
+	TokenEnv   string             `json:"tokenEnv"`
 }
 type ProjectDomainConfig struct {
 	Enabled            bool
@@ -118,8 +120,9 @@ type ProjectDomainConfig struct {
 	RuntimeCredentials []DomainRuntimeCredential
 }
 type DomainRuntimePrincipal struct {
-	TenantID primitive.ObjectID
-	TargetID string
+	AllTenants bool
+	TenantID   primitive.ObjectID
+	TargetID   string
 }
 type DomainRouting struct {
 	TenantID          primitive.ObjectID `json:"tenantId"`

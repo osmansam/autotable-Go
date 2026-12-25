@@ -46,8 +46,11 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 	}
 	targets, tenants := map[string]models.DomainDeploymentTarget{}, map[string]bool{}
 	for _, target := range c.Targets {
-		if target.ID == "" || target.Provider != "vercel" || target.ProjectID == "" || target.TokenEnv == "" || len(target.TenantIDs) == 0 || len(target.BaseDomains) == 0 {
+		if target.ID == "" || target.Provider != "vercel" || target.ProjectID == "" || target.TokenEnv == "" || (!target.AllTenants && len(target.TenantIDs) == 0) || len(target.BaseDomains) == 0 {
 			return c, errors.New("invalid domain deployment target or missing provider credential")
+		}
+		if target.AllTenants && (len(c.Targets) != 1 || len(target.TenantIDs) != 0) {
+			return c, errors.New("an all-tenant domain target must be the only target and omit tenantIds")
 		}
 		if _, duplicate := targets[target.ID]; duplicate {
 			return c, errors.New("duplicate domain deployment target")
@@ -68,7 +71,13 @@ func LoadProjectDomainConfig() (models.ProjectDomainConfig, error) {
 	ids, secrets := map[string]bool{}, map[string]bool{}
 	for _, credential := range c.RuntimeCredentials {
 		target, ok := targets[credential.TargetID]
-		allowed := false
+		allowed := target.AllTenants && (credential.AllTenants || !credential.TenantID.IsZero())
+		if credential.AllTenants && !target.AllTenants {
+			return c, errors.New("shared runtime requires an all-tenant target")
+		}
+		if !credential.AllTenants && credential.TenantID.IsZero() {
+			return c, errors.New("tenant runtime requires tenantId")
+		}
 		for _, id := range target.TenantIDs {
 			if id == credential.TenantID {
 				allowed = true

@@ -133,6 +133,12 @@ func main() {
 			go services.StartProjectDomainWorker(appCtx, worker, fmt.Sprintf("%s-%d", hostname, os.Getpid()), time.Second)
 		}
 	}
+	projectIndexCtx, cancelProjectIndexes := context.WithTimeout(appCtx, 30*time.Second)
+	if err := repositories.EnsureProjectIndexes(projectIndexCtx, configs.GetCollection("projects").Database()); err != nil {
+		// Existing duplicates need an operator decision; do not take the API down.
+		log.Printf("WARNING: unique project slugs are not enforced; resolve duplicate tenantId+slug projects and restart: %v", err)
+	}
+	cancelProjectIndexes()
 	indexCtx, cancelIndexes := context.WithTimeout(appCtx, 30*time.Second)
 	if err := repositories.NewAuthSessionRepository().EnsureIndexes(indexCtx); err != nil {
 		cancelIndexes()

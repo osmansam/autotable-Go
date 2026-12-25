@@ -31,12 +31,12 @@ func NewDomainRoutingService(repo *repositories.ProjectDomainRepository, config 
 	return &DomainRoutingService{repo: repo, config: config}
 }
 func (s *DomainRoutingService) allowed(p models.DomainRuntimePrincipal) bool {
-	if s == nil || !s.config.Enabled || p.TenantID.IsZero() {
+	if s == nil || !s.config.Enabled || (!p.AllTenants && p.TenantID.IsZero()) {
 		return false
 	}
 	bound := false
 	for _, c := range s.config.RuntimeCredentials {
-		if c.TargetID == p.TargetID && c.TenantID == p.TenantID {
+		if c.TargetID == p.TargetID && c.TenantID == p.TenantID && c.AllTenants == p.AllTenants {
 			bound = true
 		}
 	}
@@ -45,6 +45,12 @@ func (s *DomainRoutingService) allowed(p models.DomainRuntimePrincipal) bool {
 	}
 	for _, target := range s.config.Targets {
 		if target.ID == p.TargetID {
+			if target.AllTenants {
+				return true
+			}
+			if p.AllTenants {
+				return false
+			}
 			for _, tenant := range target.TenantIDs {
 				if tenant == p.TenantID {
 					return true
@@ -65,7 +71,7 @@ func (s *DomainRoutingService) Authenticate(token string) (models.DomainRuntimeP
 		secret := os.Getenv(c.TokenEnv)
 		digest := sha256.Sum256([]byte(secret))
 		if subtle.ConstantTimeCompare(candidate[:], digest[:]) == 1 && len(secret) >= 32 && token != "" {
-			p = models.DomainRuntimePrincipal{TenantID: c.TenantID, TargetID: c.TargetID}
+			p = models.DomainRuntimePrincipal{TenantID: c.TenantID, TargetID: c.TargetID, AllTenants: c.AllTenants}
 			matched = true
 		}
 	}
@@ -149,7 +155,9 @@ func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p model
 	}
 	f := nativeDomainReadyFilter()
 	f["hostname"] = host
-	f["tenantId"] = p.TenantID
+	if !p.AllTenants {
+		f["tenantId"] = p.TenantID
+	}
 	f["deploymentTargetId"] = p.TargetID
 	var d models.ProjectDomain
 	if err = s.currentCollection(ctx, "project_domains").FindOne(ctx, f).Decode(&d); err != nil {
@@ -159,7 +167,7 @@ func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p model
 		return nil, err
 	}
 	var project models.Project
-	if err = s.currentCollection(ctx, "projects").FindOne(ctx, bson.M{"_id": d.ProjectID, "tenantId": p.TenantID, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}}).Decode(&project); err != nil {
+	if err = s.currentCollection(ctx, "projects").FindOne(ctx, bson.M{"_id": d.ProjectID, "tenantId": d.TenantID, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}}).Decode(&project); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, repositories.ErrDomainNotFound
 		}
@@ -167,9 +175,36 @@ func (s *DomainRoutingService) ResolveDomainRouting(ctx context.Context, p model
 	}
 	return s.routing(ctx, p, project, host)
 }
-func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, p models.DomainRuntimePrincipal, slug string) (result *models.DomainRouting, resolveErr error) {
+func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, p models.DomainRuntimePrincipal, slug string, tenantSlugs ...string) (result *models.DomainRouting, resolveErr error) {
 	if !s.allowed(p) {
 		return nil, ErrDomainRuntimeUnauthorized
+	}
+	var tenantSlug string
+	if len(tenantSlugs) > 1 {
+		return nil, repositories.ErrDomainNotFound
+	}
+	if len(tenantSlugs) == 1 && tenantSlugs[0] != "" {
+		tenantSlug = tenantSlugs[0]
+		if !runtimeProjectLabel.MatchString(tenantSlug) || strings.Contains(tenantSlug, "--") || strings.Contains(slug, "--") {
+			return nil, repositories.ErrDomainNotFound
+		}
+	} else if strings.Contains(slug, "--") {
+		parts := strings.Split(slug, "--")
+		if len(slug) > 63 {
+			return nil, repositories.ErrDomainNotFound
+		}
+		if len(parts) == 3 && parts[0] == "t" && len(parts[1]) == 2 {
+			tenantSlug, slug = parts[1], parts[2]
+		} else if len(parts) == 2 && len(parts[0]) != 2 {
+			tenantSlug, slug = parts[0], parts[1]
+		} else {
+			return nil, repositories.ErrDomainNotFound
+		}
+		if !runtimeProjectLabel.MatchString(tenantSlug) {
+			return nil, repositories.ErrDomainNotFound
+		}
+	} else if p.TenantID.IsZero() {
+		return nil, repositories.ErrDomainNotFound
 	}
 	if !runtimeProjectLabel.MatchString(slug) {
 		return nil, repositories.ErrDomainNotFound
@@ -182,7 +217,33 @@ func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, 
 	if err := s.authority(ctx, p); err != nil {
 		return nil, err
 	}
-	filter := bson.M{"tenantId": p.TenantID, "slug": slug, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}}
+	tenantID := p.TenantID
+	var tenant models.Tenant
+	if tenantSlug != "" {
+		tenantFilter := bson.M{"slug": tenantSlug, "isActive": true}
+		if !p.AllTenants {
+			tenantFilter["_id"] = p.TenantID
+		}
+		cursor, err := s.currentCollection(ctx, "tenants").Find(ctx, tenantFilter, options.Find().SetLimit(2).SetBatchSize(2))
+		if err != nil {
+			return nil, err
+		}
+		var matches []models.Tenant
+		err = cursor.All(ctx, &matches)
+		_ = cursor.Close(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(matches) == 0 {
+			return nil, repositories.ErrDomainNotFound
+		}
+		if len(matches) != 1 {
+			return nil, ErrDomainUnavailable
+		}
+		tenant = matches[0]
+		tenantID = tenant.ID
+	}
+	filter := bson.M{"tenantId": tenantID, "slug": slug, "isActive": true, "initializing": bson.M{"$ne": true}, "domainDeletionPending": bson.M{"$ne": true}}
 	// A platform slug is not an identity if legacy data contains competing
 	// active projects. Never choose an arbitrary one for a public hostname.
 	var project models.Project
@@ -200,11 +261,19 @@ func (s *DomainRoutingService) ResolveProjectDomainRouting(ctx context.Context, 
 	if n != 1 {
 		return nil, ErrDomainUnavailable
 	}
+	if tenantSlug != "" {
+		return s.routing(ctx, p, project, "", tenant)
+	}
 	return s.routing(ctx, p, project, "")
 }
-func (s *DomainRoutingService) routing(ctx context.Context, p models.DomainRuntimePrincipal, project models.Project, host string) (*models.DomainRouting, error) {
+func (s *DomainRoutingService) routing(ctx context.Context, p models.DomainRuntimePrincipal, project models.Project, host string, knownTenant ...models.Tenant) (*models.DomainRouting, error) {
 	var tenant models.Tenant
-	if err := s.currentCollection(ctx, "tenants").FindOne(ctx, bson.M{"_id": p.TenantID, "isActive": true}).Decode(&tenant); err != nil {
+	if project.TenantID.IsZero() || (!p.AllTenants && project.TenantID != p.TenantID) {
+		return nil, repositories.ErrDomainNotFound
+	}
+	if len(knownTenant) > 0 {
+		tenant = knownTenant[0]
+	} else if err := s.currentCollection(ctx, "tenants").FindOne(ctx, bson.M{"_id": project.TenantID, "isActive": true}).Decode(&tenant); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, repositories.ErrDomainNotFound
 		}
@@ -213,19 +282,28 @@ func (s *DomainRoutingService) routing(ctx context.Context, p models.DomainRunti
 	if !runtimeProjectLabel.MatchString(project.Slug) || !runtimeProjectLabel.MatchString(tenant.Slug) {
 		return nil, ErrDomainUnavailable
 	}
-	result := &models.DomainRouting{TenantID: p.TenantID, ProjectID: project.ID, TenantSlug: tenant.Slug, ProjectSlug: project.Slug, TargetID: p.TargetID, Hostname: host, ActiveHostnames: []string{}, PlatformHostnames: []string{}, Version: project.DomainVersion}
+	result := &models.DomainRouting{TenantID: project.TenantID, ProjectID: project.ID, TenantSlug: tenant.Slug, ProjectSlug: project.Slug, TargetID: p.TargetID, Hostname: host, ActiveHostnames: []string{}, PlatformHostnames: []string{}, Version: project.DomainVersion}
 	for _, target := range s.config.Targets {
 		if target.ID == p.TargetID {
 			for _, base := range target.BaseDomains {
-				result.PlatformHostnames = append(result.PlatformHostnames, project.Slug+"."+base)
+				label := project.Slug
+				validAlias := true
+				if target.AllTenants {
+					var labelErr error
+					label, labelErr = platformWebsiteLabel(tenant.Slug, project.Slug)
+					validAlias = labelErr == nil
+				}
+				if validAlias {
+					result.PlatformHostnames = append(result.PlatformHostnames, label+"."+base)
+				}
+				if target.AllTenants && !p.TenantID.IsZero() && p.TenantID == project.TenantID {
+					result.PlatformHostnames = append(result.PlatformHostnames, project.Slug+"."+base)
+				}
 			}
 		}
 	}
-	if host == "" && len(result.PlatformHostnames) > 0 {
-		result.Hostname = result.PlatformHostnames[0]
-	}
 	f := nativeDomainReadyFilter()
-	f["tenantId"] = p.TenantID
+	f["tenantId"] = project.TenantID
 	f["projectId"] = project.ID
 	f["deploymentTargetId"] = p.TargetID
 	// Aliases are metadata, not an authorization cache. The exact incoming
@@ -257,6 +335,18 @@ func (s *DomainRoutingService) routing(ctx context.Context, p models.DomainRunti
 	}
 	if err = cur.Err(); err != nil {
 		return nil, err
+	}
+	if result.Hostname == "" {
+		switch {
+		case len(result.PlatformHostnames) > 0:
+			result.Hostname = result.PlatformHostnames[0]
+		case result.PrimaryHostname != "":
+			result.Hostname = result.PrimaryHostname
+		case len(result.ActiveHostnames) > 0:
+			result.Hostname = result.ActiveHostnames[0]
+		default:
+			return nil, repositories.ErrDomainNotFound
+		}
 	}
 	return result, nil
 }

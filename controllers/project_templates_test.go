@@ -17,6 +17,7 @@ func TestProjectTemplateVisibilityFilterIncludesTenantAndGlobalTemplates(t *test
 	want := bson.M{
 		"isTemplate": true,
 		"isActive":   true,
+		"website":    bson.M{"$ne": true},
 		"$or": bson.A{
 			bson.M{"tenantId": tenantID, "templateScope": projectTemplateScopeTenant},
 			bson.M{"templateScope": projectTemplateScopeGlobal},

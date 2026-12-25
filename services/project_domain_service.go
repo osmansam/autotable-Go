@@ -56,6 +56,13 @@ func (s *ProjectDomainService) authorize(ctx context.Context, actor models.Manag
 func (s *ProjectDomainService) targetFor(scope models.DomainScope) (models.DomainDeploymentTarget, error) {
 	var found *models.DomainDeploymentTarget
 	for i := range s.config.Targets {
+		if s.config.Targets[i].AllTenants {
+			if found != nil {
+				return models.DomainDeploymentTarget{}, ErrDomainUnavailable
+			}
+			found = &s.config.Targets[i]
+			continue
+		}
 		for _, tenant := range s.config.Targets[i].TenantIDs {
 			if tenant == scope.TenantID {
 				if found != nil {
@@ -144,7 +151,19 @@ func (s *ProjectDomainService) List(ctx context.Context, actor models.Management
 		if err = s.repo.Database().Collection("projects").FindOne(ctx, bson.M{"_id": scope.ProjectID, "tenantId": scope.TenantID}).Decode(&project); err != nil {
 			return result, err
 		}
-		result.PlatformHostname = project.Slug + "." + deployment.BaseDomains[0]
+		label := project.Slug
+		if deployment.AllTenants {
+			var tenant models.Tenant
+			if err = s.repo.Database().Collection("tenants").FindOne(ctx, bson.M{"_id": scope.TenantID, "isActive": true}).Decode(&tenant); err != nil {
+				return result, err
+			}
+			var labelErr error
+			label, labelErr = platformWebsiteLabel(tenant.Slug, project.Slug)
+			if labelErr != nil {
+				return result, nil
+			}
+		}
+		result.PlatformHostname = label + "." + deployment.BaseDomains[0]
 	}
 	return result, nil
 }

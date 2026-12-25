@@ -78,7 +78,11 @@ func unboundProviderSources(ctx context.Context, db *mongo.Database, input Migra
 	for _, source := range input.Sources {
 		bound[sourceKey(source)] = true
 	}
-	cur, err := db.Collection("projects").Find(ctx, bson.M{"tenantId": bson.M{"$in": input.Target.TenantIDs}})
+	filter := bson.M{"tenantId": bson.M{"$in": input.Target.TenantIDs}}
+	if input.Target.AllTenants {
+		filter = bson.M{}
+	}
+	cur, err := db.Collection("projects").Find(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
