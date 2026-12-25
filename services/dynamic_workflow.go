@@ -4004,6 +4004,8 @@ func resolveWorkflowFunction(name string, args []string, payload workflowExecuti
 			items = append(items, value)
 		}
 		return items, true
+	case "pluck", "filterAny", "keyBy":
+		return resolveWorkflowListFunction(name, args, payload)
 	default:
 		return nil, false
 	}
