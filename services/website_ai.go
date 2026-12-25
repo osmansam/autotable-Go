@@ -28,10 +28,14 @@ const (
 
 var (
 	ErrWebsiteAINotConfigured = errors.New("AI website generation is not configured on this server")
-	ErrWebsiteAIIncomplete    = errors.New("The AI answer was too long to finish. Ask for a smaller change")
-	ErrWebsiteAIRefused       = errors.New("The AI could not help with this request. Try describing it differently")
-	ErrWebsiteAIBusy          = errors.New("The AI service is busy. Try again in a moment")
+	//lint:ignore ST1005 Shown to people in the website editor.
+	ErrWebsiteAIIncomplete = errors.New("The AI answer was too long to finish. Ask for a smaller change")
+	//lint:ignore ST1005 Shown to people in the website editor.
+	ErrWebsiteAIRefused = errors.New("The AI could not help with this request. Try describing it differently")
+	//lint:ignore ST1005 Shown to people in the website editor.
+	ErrWebsiteAIBusy = errors.New("The AI service is busy. Try again in a moment")
 
+	//lint:ignore ST1005 Shown to people in the website editor.
 	ErrWebsiteAINoCredit = errors.New("The OpenAI account has no credit left. Add credit, then try again")
 
 	websiteAISchemaName = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
@@ -56,10 +60,12 @@ func (r WebsiteAIRequest) Validate() error {
 		return fmt.Errorf("AI input is missing or too long")
 	}
 	if len(r.Images) > websiteAIMaxImages {
+		//lint:ignore ST1005 Shown to people in the website editor.
 		return fmt.Errorf("Use at most %d reference images", websiteAIMaxImages)
 	}
 	for _, image := range r.Images {
 		if len(image) > websiteAIMaxImageBytes || !websiteAIImage.MatchString(image) {
+			//lint:ignore ST1005 Shown to people in the website editor.
 			return fmt.Errorf("Reference images must be PNG, JPEG or WebP and under 2 MB")
 		}
 	}

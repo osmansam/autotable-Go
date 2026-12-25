@@ -4,7 +4,7 @@ AutoTable is a multi-tenant API built with Go, Fiber v2, MongoDB and Redis. It s
 
 ## Local prerequisites
 
-- **Go 1.26.11** (the module pins this toolchain), Python 3, Make and a C toolchain for Go race tests. Go may download the pinned toolchain automatically.
+- **Go 1.26.12** (the module pins this toolchain), Python 3, Make and a C toolchain for Go race tests. Go may download the pinned toolchain automatically.
 - A **dedicated local MongoDB replica set** for transactions and a local Redis instance. Never use production connection strings for development or integration tests.
 - Docker is optional for unit tests and the native integration runner; it is required for production-image verification. `mongod` plus `mongo`/`mongosh` are required by the native runner.
 - Network access for module downloads, pinned analysis tools and vulnerability databases.
@@ -89,7 +89,7 @@ Coverage floors are in `coverage-thresholds.json`: 54% overall, 90% JWT parsing,
 
 ## Containers and release boundaries
 
-The Dockerfile uses digest-pinned Go 1.26.11/Alpine bases, a static Linux binary and runtime UID/GID **10001:10001**. Uploaded files and logs need writable directories. Host bind mounts override image directory ownership: validate the actual staging mount permissions; do not use world-writable permissions or silently chown production data.
+The Dockerfile uses digest-pinned Go 1.26.12/Alpine bases, a static Linux binary and runtime UID/GID **10001:10001**. Uploaded files and logs need writable directories. Host bind mounts override image directory ownership: validate the actual staging mount permissions; do not use world-writable permissions or silently chown production data.
 
 CI verifies quality, isolated Mongo journeys and the production image. The production workflow verifies pushes but deploys only on explicit manual dispatch. `make run`, `make check`, `make build` and integration tests do not deploy. Do not use `docker compose up` against an existing deployment merely to run checks.
 
