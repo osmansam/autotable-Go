@@ -23,6 +23,9 @@ const (
 	UploadLimitPerMinute  = 400
 	ExecuteLimitPerMinute = 200
 
+	// Shared by every administrator of a project; one website page uses about five calls.
+	WebsiteAILimitPerTenMinutes = 200
+
 	AuthLimitPerHour   = 800
 	ExportLimitPerHour = 400
 )
@@ -33,6 +36,7 @@ const (
 	RateLimitSubjectUser     RateLimitSubject = "user"
 	RateLimitSubjectIP       RateLimitSubject = "ip"
 	RateLimitSubjectUserOrIP RateLimitSubject = "user_or_ip"
+	RateLimitSubjectProject  RateLimitSubject = "project"
 )
 
 type RateLimitPolicy struct {
@@ -42,6 +46,8 @@ type RateLimitPolicy struct {
 	Subject           RateLimitSubject
 	PublicOnly        bool
 	AuthenticatedOnly bool
+	// FailClosed refuses requests that cannot be counted, for calls that cost money.
+	FailClosed bool
 }
 
 func GeneralRateLimit() fiber.Handler {
@@ -98,15 +104,32 @@ func ExecuteRateLimit() fiber.Handler {
 	return RateLimit(RateLimitPolicy{Name: "execute", Limit: ExecuteLimitPerMinute, Window: time.Minute, Subject: RateLimitSubjectUserOrIP})
 }
 
+// WebsiteAIRateLimit is the authoritative budget for paid model calls: every
+// provider call passes here, whichever account or client makes it.
+func WebsiteAIRateLimit() fiber.Handler {
+	return RateLimit(RateLimitPolicy{Name: "website_ai", Limit: WebsiteAILimitPerTenMinutes, Window: 10 * time.Minute, Subject: RateLimitSubjectProject, FailClosed: true})
+}
+
 func RateLimit(policies ...RateLimitPolicy) fiber.Handler {
+	failClosed := false
+	for _, policy := range policies {
+		failClosed = failClosed || policy.FailClosed
+	}
+	uncounted := func(c *fiber.Ctx) error {
+		if !failClosed {
+			return c.Next()
+		}
+		c.Set("Retry-After", "30")
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "Usage protection is temporarily unavailable. Try again soon"})
+	}
 	return func(c *fiber.Ctx) error {
 		if configs.RedisClient == nil {
 			log.Println("rate limit skipped: Redis client is not initialized")
-			return c.Next()
+			return uncounted(c)
 		}
 		if !configs.RedisCircuitAllow() {
 			log.Println("rate limit skipped: Redis circuit breaker is open")
-			return c.Next()
+			return uncounted(c)
 		}
 
 		for _, policy := range policies {
@@ -124,13 +147,16 @@ func RateLimit(policies ...RateLimitPolicy) fiber.Handler {
 
 			identity, ok := rateLimitIdentity(c, policy.Subject)
 			if !ok {
+				if policy.FailClosed {
+					return uncounted(c)
+				}
 				continue
 			}
 
 			count, resetAt, err := incrementRateLimit(c, policy, identity)
 			if err != nil {
 				log.Printf("rate limit skipped for %s: %v", policy.Name, err)
-				return c.Next()
+				return uncounted(c)
 			}
 
 			remaining := policy.Limit - int(count)
@@ -209,6 +235,13 @@ func rateLimitIdentity(c *fiber.Ctx, subject RateLimitSubject) (string, bool) {
 			return "", false
 		}
 		return "user:" + rateLimitScope(c) + ":" + userID, true
+	case RateLimitSubjectProject:
+		// Only IDs set by authentication count; URL slugs could be aliases.
+		tenantID, projectID := localString(c, "tenantID"), localString(c, "projectID")
+		if tenantID == "" || projectID == "" {
+			return "", false
+		}
+		return "tenant:" + tenantID + ":project:" + projectID, true
 	case RateLimitSubjectUserOrIP:
 		if userID := rateLimitUserID(c); userID != "" {
 			return "user:" + rateLimitScope(c) + ":" + userID, true

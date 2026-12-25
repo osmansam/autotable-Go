@@ -212,6 +212,7 @@ func main() {
 	routes.IntegrationRoutes("api/v1/:tenantSlug/:projectSlug/integrations", app)
 	routes.NotificationRoutes("api/v1/:tenantSlug/:projectSlug/notifications", app)
 	routes.LocalizationRoutes(app)
+	routes.WebsiteAIRoutes(app)
 	routes.AuthRoutes("api/v1/:tenantSlug/:projectSlug/auth", app) // Dynamic auth (project-scoped end-users)
 	routes.PageRoutes("api/v1/:tenantSlug/:projectSlug/page", app)
 	routes.VisualComponentRoutes(app)
