@@ -23,6 +23,7 @@ func TestLocalizationWritesInvalidateWorkflowResults(t *testing.T) {
 	tenant, project := primitive.NewObjectID(), primitive.NewObjectID()
 	entry := models.TranslationEntry{TenantID: tenant, ProjectID: project, Locale: "tr", TranslationKey: "title"}
 	key := fmt.Sprintf("tenant:%s:project:%s:workflow-cache:revision", tenant.Hex(), project.Hex())
+	translationsKey := fmt.Sprintf("tenant:%s:project:%s:translations:revision", tenant.Hex(), project.Hex())
 	mt := mtest.New(t, mtest.NewOptions().ClientType(mtest.Mock))
 	for _, name := range []string{"manual", "generated", "placeholder", "reconciliation", "failed-generation", "locale-settings", "localization-version"} {
 		mt.Run(name, func(mt *mtest.T) {
@@ -54,6 +55,9 @@ func TestLocalizationWritesInvalidateWorkflowResults(t *testing.T) {
 			}
 			if got, err := configs.RedisClient.Get(ctx, key).Int64(); err != nil || got != 8 {
 				mt.Fatalf("workflow revision after %s = %d, %v; want 8", name, got, err)
+			}
+			if got, err := configs.RedisClient.GetDel(ctx, translationsKey).Result(); err != nil || got == "" {
+				mt.Fatalf("translations revision after %s = %q, %v; want a new one", name, got, err)
 			}
 		})
 	}

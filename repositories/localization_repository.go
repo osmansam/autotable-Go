@@ -80,7 +80,7 @@ func (r *LocalizationRepository) UpsertPlaceholder(ctx context.Context, entry mo
 	}
 	_, err := r.translations.UpdateOne(ctx, filter, update, options.Update().SetUpsert(true))
 	if err == nil {
-		utils.InvalidateWorkflowResultsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
+		utils.InvalidateTranslationsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
 	}
 	return err
 }
@@ -104,7 +104,7 @@ func (r *LocalizationRepository) ApplyReconciledEntries(ctx context.Context, ent
 	for _, entry := range entries {
 		project := [2]primitive.ObjectID{entry.TenantID, entry.ProjectID}
 		if !seen[project] {
-			utils.InvalidateWorkflowResultsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
+			utils.InvalidateTranslationsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
 			seen[project] = true
 		}
 	}
@@ -129,7 +129,7 @@ func (r *LocalizationRepository) UpsertGeneratedTranslation(ctx context.Context,
 		return err
 	})
 	if stored && err == nil {
-		utils.InvalidateWorkflowResultsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
+		utils.InvalidateTranslationsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
 	}
 	return stored && err == nil, err
 }
@@ -142,7 +142,7 @@ func (r *LocalizationRepository) MarkGeneratedTranslationFailed(ctx context.Cont
 		return err
 	})
 	if err == nil {
-		utils.InvalidateWorkflowResultsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
+		utils.InvalidateTranslationsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
 	}
 	return err
 }
@@ -266,7 +266,7 @@ func (r *LocalizationRepository) UpsertManualTranslation(ctx context.Context, en
 	}
 	_, err := r.translations.UpdateOne(ctx, filter, update, options.Update().SetUpsert(true))
 	if err == nil {
-		utils.InvalidateWorkflowResultsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
+		utils.InvalidateTranslationsAfterWrite(ctx, entry.TenantID.Hex(), entry.ProjectID.Hex())
 	}
 	return err
 }
@@ -294,12 +294,19 @@ func (r *LocalizationRepository) GetPreference(ctx context.Context, userID, tena
 	return &preference, nil
 }
 
-func (r *LocalizationRepository) ListTranslations(ctx context.Context, tenantID, projectID primitive.ObjectID, locale string) ([]models.TranslationEntry, error) {
-	filter := bson.M{"tenantId": tenantID, "projectId": projectID, "isActive": true}
-	if locale != "" {
-		filter["locale"] = locale
+// ListRuntimeTranslations reads only what a public site needs: current entries,
+// without the bookkeeping fields.
+func (r *LocalizationRepository) ListRuntimeTranslations(ctx context.Context, tenantID, projectID primitive.ObjectID, locale string) ([]models.TranslationEntry, error) {
+	filter := bson.M{
+		"tenantId": tenantID, "projectId": projectID, "locale": locale,
+		"status": models.TranslationStatusCurrent, "isActive": true,
 	}
-	cursor, err := r.translations.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "resourceType", Value: 1}, {Key: "translationKey", Value: 1}}))
+	cursor, err := r.translations.Find(ctx, filter, options.Find().
+		SetSort(bson.D{{Key: "resourceType", Value: 1}, {Key: "translationKey", Value: 1}}).
+		SetProjection(bson.M{
+			"_id": 0, "translationKey": 1, "resourceType": 1, "resourceId": 1, "propertyPath": 1,
+			"sourceText": 1, "translatedText": 1, "status": 1, "isActive": 1,
+		}))
 	if err != nil {
 		return nil, err
 	}
