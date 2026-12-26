@@ -618,6 +618,15 @@ func (s *DynamicService) CreateMultipleDynamicItems(ctx context.Context, input C
 	return result, nil
 }
 
+const (
+	// DynamicItemUpdateTimeout bounds saving one item. A save sends the item and
+	// its before/after history, so a large item on a slow database needs longer
+	// than an ordinary request.
+	DynamicItemUpdateTimeout = 30 * time.Second
+	// The lock must outlive the save, or a second save could start beside it.
+	dynamicItemUpdateLockMargin = 5 * time.Second
+)
+
 func (s *DynamicService) UpdateDynamicItem(ctx context.Context, input UpdateDynamicItemInput) (map[string]interface{}, error) {
 	updateID, err := primitive.ObjectIDFromHex(input.ID)
 	if err != nil {
@@ -630,7 +639,7 @@ func (s *DynamicService) UpdateDynamicItem(ctx context.Context, input UpdateDyna
 	}
 
 	lockKey := fmt.Sprintf("lock:update:%s:%s", input.Schema, updateID.Hex())
-	lockID, locked := utils.AcquireLock(lockKey, 10*time.Second)
+	lockID, locked := utils.AcquireLock(lockKey, DynamicItemUpdateTimeout+dynamicItemUpdateLockMargin)
 	if !locked {
 		log.Printf("Another process is already updating this item for schema: %s", input.Schema)
 		return nil, &ServiceError{
