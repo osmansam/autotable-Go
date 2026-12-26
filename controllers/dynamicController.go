@@ -462,7 +462,7 @@ func DeleteMultipleDynamicModelItem(c *fiber.Ctx) error {
 
 // update an item in the collection
 func UpdateDynamicModelItem(c *fiber.Ctx) error {
-	ctx, cancel := utils.RequestContextWithTimeout(c, 10*time.Second)
+	ctx, cancel := utils.RequestContextWithTimeout(c, services.DynamicItemUpdateTimeout)
 	defer cancel()
 
 	tenantID, projectID, err := getProjectContext(c)
