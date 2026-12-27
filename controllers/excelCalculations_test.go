@@ -423,3 +423,12 @@ func TestRowsWithoutAnExcelResultAreCounted(t *testing.T) {
 		t.Errorf("suggestion = %+v", suggestions[0])
 	}
 }
+
+func TestExcelDigits(t *testing.T) {
+	for stored, want := range map[string]string{"419.09999999999997": "419.1", "935.90399999999988": "935.904", "0.30000000000000004": "0.3",
+		"349.25": "349.25", "-1275.8999999999999": "-1275.9", "123456789012345": "123456789012345", "text": "text"} {
+		if got := excelDigits(stored); got != want {
+			t.Errorf("%s = %s, want %s", stored, got, want)
+		}
+	}
+}

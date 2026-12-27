@@ -206,4 +206,53 @@ func TestLinkedExcelImport(t *testing.T) {
 	if count != 3 || len(data("other")) != 0 || len(data("second")) != 0 {
 		t.Fatalf("partial import left data behind: %d schemas", count)
 	}
+
+	// Pages are created with the data, and removed with it if a page fails.
+	pages := func() []models.PageModel {
+		t.Helper()
+		cursor, err := utils.GetPageCollectionForProject(tenant, project).Find(f.Ctx, bson.M{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []models.PageModel
+		if err := cursor.All(f.Ctx, &found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if len(pages()) != 0 {
+		t.Fatal("an import without a page plan created pages")
+	}
+	if _, err := utils.GetPageCollectionForProject(tenant, project).InsertOne(f.Ctx, models.PageModel{Name: "Stock", Slug: "stock", Order: 4}); err != nil {
+		t.Fatal(err)
+	}
+	shelves, parts := sheet{"Shelves", [][]interface{}{{"Shelf"}, {"S1"}}}, sheet{"Parts", [][]interface{}{{"Part"}, {"P1"}}}
+	pagePlan := func(second string) map[string]interface{} {
+		return map[string]interface{}{"pages": []ImportPage{{Name: "Stock", Tables: []ImportPageTable{{Key: "0", Title: "Shelves"}, {Key: second, Title: "Parts"}}}}}
+	}
+	if status, response = post("/import", pagePlan("9"), shelves, parts); status != 400 || len(data("shelves")) != 0 || len(pages()) != 1 {
+		t.Fatalf("bad page plan: %d %v", status, response)
+	}
+	// Refuse the page itself, after the rows and schemas have been written.
+	pageCollection := utils.GetPageCollectionForProject(tenant, project)
+	validate := func(rule bson.M) {
+		t.Helper()
+		if err := f.DB.RunCommand(f.Ctx, bson.D{{Key: "collMod", Value: pageCollection.Name()}, {Key: "validator", Value: rule}}).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	validate(bson.M{"slug": "stock"})
+	status, response = post("/import", pagePlan("1"), shelves, parts)
+	left, err := containers.CountDocuments(f.Ctx, bson.M{"schemaName": bson.M{"$in": bson.A{"shelves", "parts"}}})
+	if status != 500 || err != nil || left != 0 || len(data("shelves")) != 0 || len(data("parts")) != 0 || len(pages()) != 1 {
+		t.Fatalf("failed page left data behind: %d %v schemas=%d err=%v", status, response, left, err)
+	}
+	validate(bson.M{})
+	if status, response = post("/import", pagePlan("1"), shelves, parts); status != 201 {
+		t.Fatalf("import with a page: %d %v", status, response)
+	}
+	made := pages()
+	if len(made) != 2 || made[1].Slug != "stock-2" || made[1].Order != 5 || len(made[1].Sections[0].Cells[0].Components[0].Tabs) != 2 {
+		t.Fatalf("pages = %#v", made)
+	}
 }

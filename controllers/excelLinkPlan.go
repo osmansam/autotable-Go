@@ -69,6 +69,8 @@ type ImportPlan struct {
 	Links  []ImportLink      `json:"links"`
 	// Calculations lists only the columns that stay calculated.
 	Calculations []ImportCalculation `json:"calculations"`
+	// Pages is empty when no pages should be created.
+	Pages []ImportPage `json:"pages"`
 }
 
 type ImportPlanTable struct {

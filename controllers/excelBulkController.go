@@ -160,14 +160,17 @@ func UploadMultipleExcel(c *fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(context.Background(), excelImportTimeout)
 	defer cancel()
 
-	results, err := importLinkedTables(ctx, tenantID, projectID, files, *plan)
+	results, pages, err := importLinkedTables(ctx, tenantID, projectID, files, *plan)
 	if err != nil {
 		return excelImportFailure(c, err)
 	}
 	userID, _ := c.Locals("userID").(string)
 	ws.EmitContainerChanged(userID, tenantID, projectID)
+	if len(pages) > 0 {
+		ws.EmitPageChanged(userID, tenantID, projectID)
+	}
 	return c.Status(fiber.StatusCreated).JSON(responses.GeneralResponse{Status: fiber.StatusCreated, Message: "Excel files imported", Data: map[string]interface{}{
-		"collections": results,
+		"collections": results, "pages": pages,
 	}})
 }
 
@@ -482,40 +485,49 @@ func buildLinkedImport(plan ImportPlan, files, existing []*importTable, tenantID
 	return ordered, nil
 }
 
-func importLinkedTables(ctx context.Context, tenantID, projectID string, files []*importTable, plan ImportPlan) (results []fiber.Map, err error) {
+func importLinkedTables(ctx context.Context, tenantID, projectID string, files []*importTable, plan ImportPlan) (results, createdPages []fiber.Map, err error) {
 	containers, err := loadImportContainers(ctx, tenantID, projectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	existing := linkableCollections(containers)
 	if err := loadLinkedRecords(ctx, tenantID, projectID, existing, plan.Links); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	imports, err := buildLinkedImport(plan, files, existing, tenantID, projectID, time.Now())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+
+	existingPages, err := loadProjectPages(ctx, tenantID, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	pages, err := buildImportedPages(plan.Pages, files, existingPages)
+	if err != nil {
+		return nil, nil, badImport("%s", err.Error())
 	}
 
 	taken := takenSchemaNames(containers)
 	for _, item := range imports {
 		name := item.table.SchemaName
 		if taken[strings.ToLower(name)] {
-			return nil, badImport("A collection called %q already exists; choose another name", name)
+			return nil, nil, badImport("A collection called %q already exists; choose another name", name)
 		}
 		// Leftover data without a schema must not mix with the new rows.
 		count, err := utils.GetDynamicCollectionForProject(tenantID, projectID, name).CountDocuments(ctx, bson.M{}, options.Count().SetLimit(1))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if count > 0 {
-			return nil, badImport("The name %q already holds data; choose another name", name)
+			return nil, nil, badImport("The name %q already holds data; choose another name", name)
 		}
 	}
 
 	var containerIDs []primitive.ObjectID
 	defer func() {
 		if err != nil {
-			undoLinkedImport(tenantID, projectID, imports, containerIDs)
+			undoLinkedImport(tenantID, projectID, imports, containerIDs, pages)
 		}
 	}()
 	// Rows first, schemas last: a collection appears only once it is complete.
@@ -524,7 +536,7 @@ func importLinkedTables(ctx context.Context, tenantID, projectID string, files [
 		for start := 0; start < len(item.documents); start += excelImportInsertBatch {
 			end := min(start+excelImportInsertBatch, len(item.documents))
 			if _, err = collection.InsertMany(ctx, item.documents[start:end]); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
@@ -541,20 +553,40 @@ func importLinkedTables(ctx context.Context, tenantID, projectID string, files [
 			}
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		results = append(results, fiber.Map{"containerId": containerID, "schemaName": item.table.SchemaName, "rowsInserted": len(item.documents),
 			"recordsAdded": item.added, "leftEmpty": item.leftEmpty})
 	}
-	return results, nil
+	createdPages = make([]fiber.Map, 0, len(pages))
+	if len(pages) > 0 {
+		documents := make([]interface{}, 0, len(pages))
+		for _, page := range pages {
+			documents = append(documents, page)
+			createdPages = append(createdPages, fiber.Map{"id": page.ID.Hex(), "name": page.Name, "slug": page.Slug})
+		}
+		if _, err = utils.GetPageCollectionForProject(tenantID, projectID).InsertMany(ctx, documents); err != nil {
+			return nil, nil, err
+		}
+	}
+	return results, createdPages, nil
 }
 
 // undoLinkedImport removes only what this import created, by ID.
-func undoLinkedImport(tenantID, projectID string, imports []*linkedImport, containerIDs []primitive.ObjectID) {
+func undoLinkedImport(tenantID, projectID string, imports []*linkedImport, containerIDs []primitive.ObjectID, pages []models.PageModel) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	containers := utils.GetContainerCollectionForProject(tenantID, projectID)
 	names := make([]string, 0, len(imports))
+	if len(pages) > 0 {
+		ids := make([]primitive.ObjectID, 0, len(pages))
+		for _, page := range pages {
+			ids = append(ids, page.ID)
+		}
+		if _, err := utils.GetPageCollectionForProject(tenantID, projectID).DeleteMany(ctx, bson.M{"_id": bson.M{"$in": ids}}); err != nil {
+			log.Printf("Excel import cleanup: pages: %v", err)
+		}
+	}
 	if len(containerIDs) > 0 {
 		if _, err := containers.DeleteMany(ctx, bson.M{"_id": bson.M{"$in": containerIDs}}); err != nil {
 			log.Printf("Excel import cleanup: schemas: %v", err)

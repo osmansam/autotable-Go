@@ -39,7 +39,7 @@ func TestLinkedExcelImportCalculations(t *testing.T) {
 	for _, suggestion := range suggestions {
 		plan.Calculations = append(plan.Calculations, suggestion.ImportCalculation)
 	}
-	if _, err := importLinkedTables(f.Ctx, tenant, project, files, plan); err != nil {
+	if _, _, err := importLinkedTables(f.Ctx, tenant, project, files, plan); err != nil {
 		t.Fatal(err)
 	}
 
