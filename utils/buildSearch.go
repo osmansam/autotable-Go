@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/osmansam/autotableGo/configs"
 	"github.com/osmansam/autotableGo/models"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -186,9 +185,10 @@ func BuildSearch(container *models.ContainerModel, key string) ([]bson.M, error)
 	return ors, nil
 }
 
-// BuildSearchWithReferences creates a search filter that includes searching in populated fields
-// by querying referenced collections and adding matching IDs to the filter.
-func BuildSearchWithReferences(ctx context.Context, container *models.ContainerModel, key string) ([]bson.M, error) {
+// BuildSearchWithReferences also matches the text shown for linked records: it
+// finds those records in the same project and adds their IDs to the filter.
+// Links the role cannot see, or that are not searchable, are left out.
+func BuildSearchWithReferences(ctx context.Context, tenantID, projectID string, container *models.ContainerModel, key, userRole string) ([]bson.M, error) {
 	if container == nil {
 		return nil, errors.New("container is nil")
 	}
@@ -196,156 +196,76 @@ func BuildSearchWithReferences(ctx context.Context, container *models.ContainerM
 		return nil, nil
 	}
 
-	// Start with the standard search clauses for direct fields
 	orClauses, err := BuildSearch(container, key)
 	if err != nil {
 		return nil, err
 	}
 
-	// For each objectId field with PopulationSettings, search in the referenced collection
-	km := regexp.QuoteMeta(key)
-
-    // Clean key for numeric conversion
-    cleanKey := strings.TrimSpace(key)
-    cleanKey = strings.Trim(cleanKey, "\"'")
-
-	intVal, intErr := strconv.Atoi(cleanKey)
-	floatVal, floatErr := strconv.ParseFloat(cleanKey, 64)
-
+	allowed := GetAllowedFieldNames(container.Fields, userRole)
 	for _, field := range container.Fields {
-		if (field.Type == "objectId" || field.Type == "objectid") && field.PopulationSettings != nil {
-			// Build search filter for the referenced collection
-			var refOrClauses []bson.M
-			
-			for _, popField := range field.PopulationSettings.PopulatedFields {
-				// String search
-				refOrClauses = append(refOrClauses, bson.M{
-					popField: primitive.Regex{Pattern: ".*" + km + ".*", Options: "i"},
-				})
-				
-				// Int search if applicable
-				if intErr == nil {
-					refOrClauses = append(refOrClauses, bson.M{popField: intVal})
-				}
-				
-				// Float search if applicable
-				if floatErr == nil {
-					refOrClauses = append(refOrClauses, bson.M{popField: floatVal})
-				}
-			}
-			
-			if len(refOrClauses) == 0 {
-				continue
-			}
-			
-			// Query the referenced collection to find matching IDs
-			refCollection := configs.GetCollection(field.ObjectSchemaName)
-			refFilter := bson.M{"$or": refOrClauses}
-			
-			// OPTIMIZATION: Limit to 1000 IDs max and add projection + timeout
-			findOpts := options.Find().
-				SetProjection(bson.M{"_id": 1}).
-				SetLimit(1000).
-				SetMaxTime(2 * time.Second)
-			
-			cursor, err := refCollection.Find(ctx, refFilter, findOpts)
-			if err != nil {
-				// Log error but continue with other fields
-				fmt.Printf("Error querying referenced collection %s: %v\n", field.ObjectSchemaName, err)
-				continue
-			}
-			
-			var matchingIDs []primitive.ObjectID
-			for cursor.Next(ctx) {
-				var result bson.M
-				if err := cursor.Decode(&result); err != nil {
-					continue
-				}
-				if id, ok := result["_id"].(primitive.ObjectID); ok {
-					matchingIDs = append(matchingIDs, id)
-				}
-			}
-			cursor.Close(ctx)
-		
-			// Add the matching IDs to the main search filter
-			// Include both ObjectID and string representations to handle data inconsistencies
-			if len(matchingIDs) > 0 {
-				var idValues []interface{}
-				for _, id := range matchingIDs {
-					idValues = append(idValues, id)           // ObjectID
-					idValues = append(idValues, id.Hex())     // String representation
-				}
-				orClauses = append(orClauses, bson.M{field.Name: bson.M{"$in": idValues}})
-			}
+		fieldType := strings.ToLower(strings.TrimSpace(field.Type))
+		if fieldType != "objectid" && fieldType != "objectidarray" || field.PopulationSettings == nil || field.ObjectSchemaName == "" {
+			continue
 		}
-		
-		// Handle objectIdArray fields with PopulationSettings
-		if (field.Type == "objectIdArray" || field.Type == "objectidarray") && field.PopulationSettings != nil {
-			// Build search filter for the referenced collection
-			var refOrClauses []bson.M
-			
-			for _, popField := range field.PopulationSettings.PopulatedFields {
-				// String search
-				refOrClauses = append(refOrClauses, bson.M{
-					popField: primitive.Regex{Pattern: ".*" + km + ".*", Options: "i"},
-				})
-				
-				// Int search if applicable
-				if intErr == nil {
-					refOrClauses = append(refOrClauses, bson.M{popField: intVal})
-				}
-				
-				// Float search if applicable
-				if floatErr == nil {
-					refOrClauses = append(refOrClauses, bson.M{popField: floatVal})
-				}
-			}
-			
-			if len(refOrClauses) == 0 {
-				continue
-			}
-			
-			// Query the referenced collection to find matching IDs
-			refCollection := configs.GetCollection(field.ObjectSchemaName)
-			refFilter := bson.M{"$or": refOrClauses}
-			
-			// OPTIMIZATION: Limit to 1000 IDs max and add projection + timeout
-			findOpts := options.Find().
-				SetProjection(bson.M{"_id": 1}).
-				SetLimit(1000).
-				SetMaxTime(2 * time.Second)
-			
-			cursor, err := refCollection.Find(ctx, refFilter, findOpts)
-			if err != nil {
-				// Log error but continue with other fields
-				fmt.Printf("Error querying referenced collection %s: %v\n", field.ObjectSchemaName, err)
-				continue
-			}
-			
-			var matchingIDs []primitive.ObjectID
-			for cursor.Next(ctx) {
-				var result bson.M
-				if err := cursor.Decode(&result); err != nil {
-					continue
-				}
-				if id, ok := result["_id"].(primitive.ObjectID); ok {
-					matchingIDs = append(matchingIDs, id)
-				}
-			}
-			cursor.Close(ctx)
-		
-			// Add the matching IDs to the main search filter
-			// For array fields, match documents where the array contains any of the matching IDs
-			if len(matchingIDs) > 0 {
-				var idValues []interface{}
-				for _, id := range matchingIDs {
-					idValues = append(idValues, id)           // ObjectID
-					idValues = append(idValues, id.Hex())     // String representation
-				}
-				orClauses = append(orClauses, bson.M{field.Name: bson.M{"$in": idValues}})
-			}
+		if field.IsHashed || !field.IsSearchable || !allowed[field.Name] {
+			continue
 		}
+		conditions := referenceSearchConditions(field.PopulationSettings.PopulatedFields, key)
+		if len(conditions) == 0 {
+			continue
+		}
+		ids, err := findReferenceIDs(ctx, tenantID, projectID, field.ObjectSchemaName, conditions)
+		if err != nil {
+			// One unavailable collection must not break the rest of the search.
+			fmt.Printf("Error querying referenced collection %s: %v\n", field.ObjectSchemaName, err)
+			continue
+		}
+		// An empty list matches nothing, so a search without results stays
+		// empty instead of dropping the filter and returning every record.
+		orClauses = append(orClauses, bson.M{field.Name: bson.M{"$in": ids}})
 	}
 
 	return orClauses, nil
+}
+
+func referenceSearchConditions(fields []string, key string) []bson.M {
+	cleanKey := strings.Trim(strings.TrimSpace(key), "\"'")
+	intVal, intErr := strconv.Atoi(cleanKey)
+	floatVal, floatErr := strconv.ParseFloat(cleanKey, 64)
+	pattern := primitive.Regex{Pattern: ".*" + regexp.QuoteMeta(key) + ".*", Options: "i"}
+
+	var conditions []bson.M
+	for _, field := range fields {
+		conditions = append(conditions, bson.M{field: pattern})
+		if intErr == nil {
+			conditions = append(conditions, bson.M{field: intVal})
+		}
+		if floatErr == nil {
+			conditions = append(conditions, bson.M{field: floatVal})
+		}
+	}
+	return conditions
+}
+
+// findReferenceIDs returns each ID as an ObjectID and as text, because older
+// records store links either way.
+func findReferenceIDs(ctx context.Context, tenantID, projectID, schemaName string, conditions []bson.M) (bson.A, error) {
+	cursor, err := dynamicCollectionProvider(tenantID, projectID, schemaName).Find(ctx, bson.M{"$or": conditions},
+		options.Find().SetProjection(bson.M{"_id": 1}).SetLimit(1000).SetMaxTime(2*time.Second))
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	ids := bson.A{}
+	for cursor.Next(ctx) {
+		var record struct {
+			ID primitive.ObjectID `bson:"_id"`
+		}
+		if err := cursor.Decode(&record); err != nil {
+			continue
+		}
+		ids = append(ids, record.ID, record.ID.Hex())
+	}
+	return ids, cursor.Err()
 }

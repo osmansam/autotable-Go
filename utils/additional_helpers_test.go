@@ -400,15 +400,15 @@ func TestIndexErrorHelpers(t *testing.T) {
 }
 
 func TestBuildSearchWithReferencesDirectFields(t *testing.T) {
-	if _, err := BuildSearchWithReferences(context.Background(), nil, "Ada"); err == nil {
+	if _, err := BuildSearchWithReferences(context.Background(), "t", "p", nil, "Ada", ""); err == nil {
 		t.Fatal("BuildSearchWithReferences(nil) error = nil")
 	}
-	if got, err := BuildSearchWithReferences(context.Background(), &models.ContainerModel{}, ""); err != nil || got != nil {
+	if got, err := BuildSearchWithReferences(context.Background(), "t", "p", &models.ContainerModel{}, "", ""); err != nil || got != nil {
 		t.Fatalf("BuildSearchWithReferences(empty) = %#v, %v", got, err)
 	}
-	got, err := BuildSearchWithReferences(context.Background(), &models.ContainerModel{
+	got, err := BuildSearchWithReferences(context.Background(), "t", "p", &models.ContainerModel{
 		Fields: []models.Field{{Name: "name", Type: "string", IsSearchable: true}},
-	}, "Ada")
+	}, "Ada", "")
 	if err != nil || len(got) != 1 {
 		t.Fatalf("BuildSearchWithReferences() = %#v, %v", got, err)
 	}

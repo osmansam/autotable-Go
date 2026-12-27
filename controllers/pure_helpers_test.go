@@ -159,7 +159,7 @@ func TestAnalyzeExcelData(t *testing.T) {
 	}
 }
 
-func TestAnalyzeExcelFile(t *testing.T) {
+func TestReadImportTable(t *testing.T) {
 	workbook := excelize.NewFile()
 	t.Cleanup(func() { _ = workbook.Close() })
 	sheet := workbook.GetSheetName(0)
@@ -175,12 +175,12 @@ func TestAnalyzeExcelFile(t *testing.T) {
 	}
 
 	file := uploadedFileHeader(t, "Customer Orders.xlsx", content.Bytes())
-	got, err := analyzeExcelFile(file)
-	if err != nil || got.SchemaName != "customerOrders" || len(got.Fields) != 2 || got.Fields[1].Type != "int" {
-		t.Fatalf("analyzeExcelFile() = %#v, %v", got, err)
+	got, err := readImportTable("0", file)
+	if err != nil || got.SchemaName != "customerOrders" || len(got.Columns) != 2 || got.Columns[1].Type != "int" {
+		t.Fatalf("readImportTable() = %#v, %v", got, err)
 	}
-	if _, err := analyzeExcelFile(uploadedFileHeader(t, "invalid.xlsx", []byte("not an excel file"))); err == nil {
-		t.Fatal("analyzeExcelFile(invalid) error = nil")
+	if _, err := readImportTable("0", uploadedFileHeader(t, "invalid.xlsx", []byte("not an excel file"))); err == nil {
+		t.Fatal("readImportTable(invalid) error = nil")
 	}
 }
 
@@ -229,26 +229,6 @@ func TestConvertValue(t *testing.T) {
 				t.Fatalf("convertValue() = %#v, want %#v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestDetectRelationshipsAndOrderDependencies(t *testing.T) {
-	analyses := []FileAnalysis{
-		{SchemaName: "orders", Fields: []models.Field{{Name: "userId"}, {Name: "total"}}},
-		{SchemaName: "users", Fields: []models.Field{{Name: "name"}}},
-	}
-	relationships := detectRelationships(analyses)
-	want := []RelationshipDetection{{SourceSchema: "orders", SourceField: "userId", TargetSchema: "users", TargetFieldIndex: 0, Confidence: "high"}}
-	if !reflect.DeepEqual(relationships, want) {
-		t.Fatalf("detectRelationships() = %#v, want %#v", relationships, want)
-	}
-	updateFieldsWithRelationships(analyses, relationships)
-	if analyses[0].Fields[0].Type != "reference" || analyses[0].Fields[0].ObjectSchemaName != "users" {
-		t.Fatalf("updated field = %#v", analyses[0].Fields[0])
-	}
-	ordered := orderByDependencies(analyses, relationships)
-	if ordered[0].SchemaName != "users" || ordered[1].SchemaName != "orders" {
-		t.Fatalf("orderByDependencies() = %#v", ordered)
 	}
 }
 
@@ -475,19 +455,6 @@ func TestObjectReferenceValidationAndInvalidationHelpers(t *testing.T) {
 			t.Fatalf("syncReferencedInvalidations(remove) ids = %#v, want %#v", gotIDs, []primitive.ObjectID{carID})
 		}
 	})
-}
-
-func TestConvertValueWithReference(t *testing.T) {
-	id := primitive.NewObjectID()
-	if got := convertValueWithReference(id.Hex(), models.Field{Type: "reference"}); got != id {
-		t.Fatalf("reference ObjectID = %#v, want %s", got, id.Hex())
-	}
-	if got := convertValueWithReference("external-id", models.Field{Type: "reference"}); got != "external-id" {
-		t.Fatalf("reference string = %#v", got)
-	}
-	if got := convertValueWithReference("", models.Field{Type: "reference"}); got != nil {
-		t.Fatalf("empty reference = %#v", got)
-	}
 }
 
 func TestProjectNamingAndSlugValidation(t *testing.T) {

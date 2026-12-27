@@ -183,14 +183,14 @@ func setCreateTimestampsAt(container *models.ContainerModel, itemMap map[string]
 }
 
 func evaluateEquationFieldsForItem(tenantID, projectID string, container *models.ContainerModel, itemMap map[string]interface{}, index int) error {
-	for _, field := range container.Fields {
-		if field.Equation == "" {
-			continue
-		}
+	fields, _ := utils.OrderEquationFields(container.Fields)
+	schemas := utils.EquationSchemas(container.Fields)
+	for _, field := range fields {
 		ctx := &utils.EquationContext{
 			TenantID:  tenantID,
 			ProjectID: projectID,
 			Data:      itemMap,
+			Schemas:   schemas,
 		}
 		val, err := utils.EvaluateEquationWithContext(field.Equation, ctx)
 		if err != nil {
@@ -202,14 +202,14 @@ func evaluateEquationFieldsForItem(tenantID, projectID string, container *models
 }
 
 func evaluateEquationFields(tenantID, projectID string, container *models.ContainerModel, itemMap map[string]interface{}) error {
-	for _, field := range container.Fields {
-		if field.Equation == "" {
-			continue
-		}
+	fields, _ := utils.OrderEquationFields(container.Fields)
+	schemas := utils.EquationSchemas(container.Fields)
+	for _, field := range fields {
 		ctx := &utils.EquationContext{
 			TenantID:  tenantID,
 			ProjectID: projectID,
 			Data:      itemMap,
+			Schemas:   schemas,
 		}
 		val, err := utils.EvaluateEquationWithContext(field.Equation, ctx)
 		if err != nil {
