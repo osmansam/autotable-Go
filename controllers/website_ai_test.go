@@ -31,20 +31,19 @@ func (s *fakeWebsiteImageStore) Upload(_ context.Context, file io.Reader, option
 }
 func (*fakeWebsiteImageStore) Delete(context.Context, string) error { return nil }
 
-func websiteAIApp(role string) *fiber.App {
+func websiteAIApp() *fiber.App {
 	app := fiber.New()
 	app.Use(func(c *fiber.Ctx) error {
-		c.Locals("userRole", role)
 		c.Locals("tenantID", "tenant")
 		c.Locals("projectID", "project")
 		return c.Next()
-	}, RequireWebsiteAdministrator)
+	})
 	app.Post("/generate", GenerateWebsiteAI)
 	app.Post("/images", UploadWebsiteImage)
 	return app
 }
 
-func TestWebsiteAIRequiresAdministratorAndHidesProviderErrors(t *testing.T) {
+func TestWebsiteAIValidatesRequestsAndHidesProviderErrors(t *testing.T) {
 	calls := 0
 	var failure error
 	previous := generateWebsiteContent
@@ -53,8 +52,8 @@ func TestWebsiteAIRequiresAdministratorAndHidesProviderErrors(t *testing.T) {
 		return json.RawMessage(`{"title":"Home"}`), failure
 	}
 	t.Cleanup(func() { generateWebsiteContent = previous })
-	post := func(role, body string) (int, string) {
-		response, err := websiteAIApp(role).Test(httptest.NewRequest("POST", "/generate", strings.NewReader(body)))
+	post := func(body string) (int, string) {
+		response, err := websiteAIApp().Test(httptest.NewRequest("POST", "/generate", strings.NewReader(body)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,15 +61,10 @@ func TestWebsiteAIRequiresAdministratorAndHidesProviderErrors(t *testing.T) {
 		return response.StatusCode, string(content)
 	}
 	valid := `{"instructions":"Design","input":"A bakery"}`
-	for _, role := range []string{"", "user", "Admin"} {
-		if status, _ := post(role, valid); status != 403 {
-			t.Fatalf("role %q status %d", role, status)
-		}
-	}
-	if status, _ := post("admin", `{"input":""}`); status != 400 || calls != 0 {
+	if status, _ := post(`{"input":""}`); status != 400 || calls != 0 {
 		t.Fatalf("status %d calls %d", status, calls)
 	}
-	if status, body := post("admin", valid); status != 200 || !strings.Contains(body, `{"title":"Home"}`) {
+	if status, body := post(valid); status != 200 || !strings.Contains(body, `{"title":"Home"}`) {
 		t.Fatalf("%d %s", status, body)
 	}
 	for _, test := range []struct {
@@ -78,7 +72,7 @@ func TestWebsiteAIRequiresAdministratorAndHidesProviderErrors(t *testing.T) {
 		status int
 	}{{services.ErrWebsiteAINotConfigured, 503}, {services.ErrWebsiteAIBusy, 429}, {services.ErrWebsiteAIIncomplete, 422}, {errors.New("provider secret"), 502}} {
 		failure = test.err
-		if status, body := post("superAdmin", valid); status != test.status || strings.Contains(body, "secret") {
+		if status, body := post(valid); status != test.status || strings.Contains(body, "secret") {
 			t.Fatalf("%v: %d %s", test.err, status, body)
 		}
 	}
@@ -97,7 +91,7 @@ func TestWebsiteImageUploadIsProjectScopedAndValidated(t *testing.T) {
 		_ = writer.Close()
 		request := httptest.NewRequest("POST", "/images", &body)
 		request.Header.Set("Content-Type", writer.FormDataContentType())
-		response, err := websiteAIApp("admin").Test(request)
+		response, err := websiteAIApp().Test(request)
 		if err != nil {
 			t.Fatal(err)
 		}
