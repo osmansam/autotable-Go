@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"math"
 	"strconv"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -18,6 +19,9 @@ type EquationContext struct {
 	TenantID  string
 	ProjectID string
 	Data      map[string]interface{}
+	// Schemas maps a link field to its collection. Without an entry the field
+	// name itself is used as the collection name.
+	Schemas map[string]string
 }
 
 // EvaluateEquation parses and evaluates a mathematical expression string
@@ -49,7 +53,40 @@ func EvaluateEquationWithContext(equation string, ctx *EquationContext) (interfa
 		return nil, err
 	}
 
-	return result, nil
+	return trimResult(result), nil
+}
+
+// Computers store most decimals inexactly, so 1766 * 0.2 gives
+// 353.20000000000005. Like Excel, results keep 15 significant digits.
+const equationDigits = 15
+
+func trimResult(value float64) float64 {
+	if value == math.Trunc(value) || math.IsNaN(value) {
+		return value // whole numbers, including very large ones, are exact
+	}
+	trimmed, err := strconv.ParseFloat(strconv.FormatFloat(value, 'g', equationDigits, 64), 64)
+	if err != nil {
+		return value
+	}
+	return trimmed
+}
+
+// trimSum drops digits smaller than the larger input could hold. Otherwise
+// 0.3 - 0.1 - 0.2 would leave a tiny number instead of 0.
+func trimSum(value, left, right float64) float64 {
+	largest := math.Max(math.Abs(left), math.Abs(right))
+	if value == math.Trunc(value) || math.IsNaN(value) || math.IsInf(largest, 0) {
+		return value
+	}
+	decimals := equationDigits - 1 - int(math.Floor(math.Log10(largest)))
+	if decimals < 0 {
+		return value
+	}
+	trimmed, err := strconv.ParseFloat(strconv.FormatFloat(value, 'f', decimals, 64), 64)
+	if err != nil {
+		return value
+	}
+	return trimmed + 0 // turns -0 into 0
 }
 
 func evalAST(node ast.Node, ctx *EquationContext) (float64, error) {
@@ -66,9 +103,9 @@ func evalAST(node ast.Node, ctx *EquationContext) (float64, error) {
 
 		switch n.Op {
 		case token.ADD:
-			return left + right, nil
+			return trimSum(left+right, left, right), nil
 		case token.SUB:
-			return left - right, nil
+			return trimSum(left-right, left, right), nil
 		case token.MUL:
 			return left * right, nil
 		case token.QUO:
@@ -79,6 +116,19 @@ func evalAST(node ast.Node, ctx *EquationContext) (float64, error) {
 		default:
 			return 0, fmt.Errorf("unsupported operator: %v", n.Op)
 		}
+
+	case *ast.UnaryExpr:
+		value, err := evalAST(n.X, ctx)
+		if err != nil {
+			return 0, err
+		}
+		switch n.Op {
+		case token.ADD:
+			return value, nil
+		case token.SUB:
+			return -value, nil
+		}
+		return 0, fmt.Errorf("unsupported operator: %v", n.Op)
 
 	case *ast.ParenExpr:
 		return evalAST(n.X, ctx)
@@ -161,10 +211,10 @@ func evalObjectFieldReference(sel *ast.SelectorExpr, ctx *EquationContext) (floa
 
 // fetchObjectField retrieves an object by ID and extracts the specified field value
 func fetchObjectField(objectID primitive.ObjectID, fieldName, objectName string, ctx *EquationContext) (float64, error) {
-	// We need to find which schema this object belongs to
-	// This is a limitation - we need to know the schema name
-	// For now, we'll assume the object name matches the schema name
-	schemaName := objectName
+	schemaName := ctx.Schemas[objectName]
+	if schemaName == "" {
+		schemaName = objectName
+	}
 	
 	// Get the collection for this schema
 	collection := GetDynamicCollectionForProject(ctx.TenantID, ctx.ProjectID, schemaName)

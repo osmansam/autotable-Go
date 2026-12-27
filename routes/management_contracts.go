@@ -122,6 +122,7 @@ var approvedManagementRouteContracts = []ManagementRouteContract{
 	contract("GET", "/api/v1/:tenantSlug/:projectSlug/roles/:id", IdentityManagement, ManagementScopeProject, services.PermissionProjectRolesRead),
 	contract("POST", "/api/v1/:tenantSlug/:projectSlug/excel/upload", IdentityManagement, ManagementScopeProject, services.PermissionProjectImport),
 	contract("POST", "/api/v1/:tenantSlug/:projectSlug/excel/upload-multiple", IdentityManagement, ManagementScopeProject, services.PermissionProjectImport),
+	contract("POST", "/api/v1/:tenantSlug/:projectSlug/excel/analyze", IdentityManagement, ManagementScopeProject, services.PermissionProjectImport),
 
 	contract("GET", "/api/v1/:tenantSlug/:projectSlug/integrations/credentials", IdentityManagement, ManagementScopeProject, services.PermissionProjectIntegrationsRead),
 	contract("POST", "/api/v1/:tenantSlug/:projectSlug/integrations/credentials", IdentityManagement, ManagementScopeProject, services.PermissionProjectIntegrationsManage),
