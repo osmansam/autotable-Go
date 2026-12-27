@@ -301,7 +301,7 @@ func (table *importTable) useNumbers(name string) {
 	var samples []string
 	for _, record := range table.Records {
 		if number, ok := numbers[recordRow(record)]; ok {
-			record.Values[name] = number
+			record.Values[name] = excelDigits(number)
 		}
 		if value := record.Values[name]; value != "" {
 			samples = append(samples, value)
@@ -312,6 +312,17 @@ func (table *importTable) useNumbers(name string) {
 			table.Columns[i].Type = importColumnType(samples)
 		}
 	}
+}
+
+// excelDigits drops the noise behind stored numbers: Excel shows
+// 419.09999999999997 as 419.1, because it works with 15 digits.
+func excelDigits(stored string) string {
+	number, err := strconv.ParseFloat(stored, 64)
+	if err != nil || len(stored) <= 15 {
+		return stored
+	}
+	rounded, _ := strconv.ParseFloat(strconv.FormatFloat(number, 'g', 15, 64), 64)
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
 }
 
 // showsNumber tells "1,250.00", "₺5" or "18%" (all fine) from a date, whose
