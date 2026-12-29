@@ -40,33 +40,33 @@ func TestLocalizationSettingsArePublicButPreferencesRemainProtected(t *testing.T
 		t.Fatalf("preference status = %d, want %d", preferenceResponse.StatusCode, fiber.StatusUnauthorized)
 	}
 
-	for _, request := range []struct{ method, path string }{
-		{"GET", "/api/v1/acme/store/localization/editor/translations?locale=tr"},
-		{"PATCH", "/api/v1/acme/store/localization/translations/tr/ozmishow%3AsitePages%3Ahome%3Atitle"},
-		{"POST", "/api/v1/acme/store/localization/reconcile"},
-		{"POST", "/api/v1/acme/store/localization/translations/generate"},
-		{"GET", "/api/v1/acme/store/localization/translation-jobs/507f1f77bcf86cd799439011"},
+	for _, request := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "/api/v1/acme/store/localization/editor/translations?locale=tr", fiber.StatusUnauthorized},
+		{"PATCH", "/api/v1/acme/store/localization/translations/tr/ozmishow%3AsitePages%3Ahome%3Atitle", fiber.StatusUnauthorized},
+		{"POST", "/api/v1/acme/store/localization/reconcile", fiber.StatusUnauthorized},
+		{"POST", "/api/v1/acme/store/localization/translations/generate", fiber.StatusNotFound},
+		{"GET", "/api/v1/acme/store/localization/translation-jobs/507f1f77bcf86cd799439011", fiber.StatusNotFound},
 	} {
 		response, err := app.Test(httptest.NewRequest(request.method, request.path, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if response.StatusCode != fiber.StatusNotFound {
-			t.Fatalf("%s %s status = %d, want %d (application editor routes are disabled)", request.method, request.path, response.StatusCode, fiber.StatusNotFound)
+		if response.StatusCode != request.status {
+			t.Fatalf("%s %s status = %d, want %d", request.method, request.path, response.StatusCode, request.status)
 		}
 	}
 }
 
-func TestApplicationLocalizationEditorRoutesAreNotRegistered(t *testing.T) {
+func TestApplicationLocalizationKeepsGenerationWithManagers(t *testing.T) {
 	app := fiber.New()
 	registerLocalizationRoutes(app, okRoute, okRoute, okRoute)
 	registered := registeredRouteSet(app)
 	for _, route := range []string{
-		"GET /api/v1/:tenantSlug/:projectSlug/localization/editor/translations",
-		"POST /api/v1/:tenantSlug/:projectSlug/localization/reconcile",
 		"POST /api/v1/:tenantSlug/:projectSlug/localization/translations/generate",
 		"GET /api/v1/:tenantSlug/:projectSlug/localization/translation-jobs/:jobId",
-		"PATCH /api/v1/:tenantSlug/:projectSlug/localization/translations/:locale/:key",
 	} {
 		if registered[route] {
 			t.Errorf("application route %s must stay disabled", route)
@@ -75,6 +75,9 @@ func TestApplicationLocalizationEditorRoutesAreNotRegistered(t *testing.T) {
 	for _, route := range []string{
 		"GET /api/v1/:tenantSlug/:projectSlug/localization/settings",
 		"GET /api/v1/:tenantSlug/:projectSlug/localization/translations",
+		"GET /api/v1/:tenantSlug/:projectSlug/localization/editor/translations",
+		"POST /api/v1/:tenantSlug/:projectSlug/localization/reconcile",
+		"PATCH /api/v1/:tenantSlug/:projectSlug/localization/translations/:locale/:key",
 		"PUT /api/v1/:tenantSlug/:projectSlug/localization/preference",
 	} {
 		if !registered[route] {

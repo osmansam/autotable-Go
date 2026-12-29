@@ -21,6 +21,11 @@ import (
 
 var ozmishowLocalizationCollections = []string{"sitePages", "visualBlocks", "reusableBlocks"}
 
+// OzmishowLocalizationCollections lists the website records that have translations.
+func OzmishowLocalizationCollections() []string {
+	return append([]string(nil), ozmishowLocalizationCollections...)
+}
+
 // Keep this manifest identical to Ozmishow visual-engine/localization/text-properties.json.
 //
 //go:embed ozmishow_visual_text_properties.json
