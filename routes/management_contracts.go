@@ -64,6 +64,9 @@ var approvedManagementRouteContracts = []ManagementRouteContract{
 	contract("POST", "/api/v1/tenant/auth/sso/start", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
 	contract("GET", "/api/v1/tenant/auth/sso/callback", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
 	contract("POST", "/api/v1/tenant/auth/sso/complete", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
+	contract("GET", "/api/v1/tenant/auth/password-reset", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
+	contract("POST", "/api/v1/tenant/auth/password-reset/request", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
+	contract("POST", "/api/v1/tenant/auth/password-reset/complete", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
 
 	contract("GET", "/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", IdentityManagement, ManagementScopeProject, services.PermissionProjectConfigRead),
 	contract("GET", "/api/v1/tenant/integrations/external-api-credentials", IdentityManagement, ManagementScopeTenant, services.PermissionTenantIntegrationsRead),

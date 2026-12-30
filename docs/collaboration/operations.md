@@ -60,6 +60,8 @@ INVITATION_DELIVERY_KEYS_JSON={"key-2026-11":"<base64 of 32 random bytes>"}
 INVITATION_DELIVERY_ACTIVE_KEY_ID=key-2026-11
 ```
 
+For Amazon SES, including the port that works from DigitalOcean, follow [email through Amazon SES](../email-amazon-ses.md).
+
 Port 465 with `implicit` TLS is supported. Plain SMTP and missing STARTTLS are rejected; certificate validation is mandatory and AUTH occurs only after TLS. The HTTPS panel setting is an origin, without path/query/fragment. Configure the exact panel origin in the API CORS/trusted-origin whitelist, allow credentials, and forward `Idempotency-Key`. Use same-site HTTPS panel/API hosts: production cookies are Secure, HttpOnly, host-only and SameSite=Lax; cross-site embedding/third-party cookies are not supported. Tenant/project management cookie signing configuration remains required.
 
 Invitation delivery uses a dedicated AES-256-GCM keyring, never a JWT/SMTP password as an encryption key. Rotate by adding the new key to every worker, switching the active key, then keeping old decrypt keys until all jobs using them have completed/expired and backups are handled. Losing a key makes its queued mail undecryptable; cancel/resend using the active key. Avoid printing decrypted payloads. Tokens are 256-bit random secrets; only hashes are stored in invitation/challenge/continuation records. Encrypted delivery payloads are purged on terminal delivery/expiry/obsolescence. Invitation links use a fragment; the join page removes fragments/query data immediately and keeps continuation only in an opaque HttpOnly cookie. Reverse proxies, analytics, traces and support tools must not capture request bodies or cookies on these authentication endpoints.

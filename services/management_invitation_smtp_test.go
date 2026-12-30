@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http/httptest"
+	"net/mail"
 	"net/textproto"
 	"strconv"
 	"strings"
@@ -76,7 +77,11 @@ func smtpInvitationFixture(t *testing.T, secure, rejectRecipient, dropAfterData 
 				}
 			case line == "DATA":
 				_ = protocol.PrintfLine("354 data")
-				_, _ = io.Copy(io.Discard, protocol.DotReader())
+				lines, err := protocol.ReadDotLines()
+				if err != nil {
+					return
+				}
+				commands = append(commands, lines...)
 				_ = protocol.PrintfLine("250 queued")
 				if dropAfterData {
 					return
@@ -131,7 +136,15 @@ func TestCollaborationInvitationSMTPAcceptedDataSurvivesQuitLoss(t *testing.T) {
 	if err := transport.Send(context.Background(), invitationSMTPMessage()); err != nil {
 		t.Fatalf("accepted SMTP message reported failed after QUIT loss: %v", err)
 	}
-	<-completed
+	for _, line := range <-completed {
+		if value, found := strings.CutPrefix(line, "Date: "); found {
+			if _, err := mail.ParseDate(value); err != nil {
+				t.Fatalf("invalid Date header %q: %v", value, err)
+			}
+			return
+		}
+	}
+	t.Fatal("message has no Date header")
 }
 func TestCollaborationInvitationSMTPContextCancellation(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

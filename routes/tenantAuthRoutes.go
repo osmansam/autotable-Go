@@ -10,6 +10,7 @@ import (
 func TenantAuthRoutes(app *fiber.App) {
 	ManagementInvitationRoutes(app)
 	ManagementSSORoutes(app)
+	ManagementPasswordResetRoutes(app)
 	TenantSecurityRoutes(app)
 	projectManagementAuth := app.Group("/api/v1/:tenantSlug/:projectSlug/tenant-auth")
 	app.Get("/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", strictManagementRouteHandlers("GET", "/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", controllers.ManagementProjectSession)...)

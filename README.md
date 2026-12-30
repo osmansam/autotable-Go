@@ -65,7 +65,8 @@ Environment variables override `.env` values. `NODE_ENV` selects `configs/<NODE_
 | `CLOUD_*` | Cloudinary uploads; local temporary files do not replace the cloud service. |
 | `GOOGLE_*`, `FRONTEND_URL` | Optional OAuth credentials/callback and frontend redirect. Register the callback with the provider. |
 | `OPENAI_API_KEY`, `OPENAI_TRANSLATION_MODEL` | Required to use automatic translation; no API calls are made by the quality gates. |
-| `COLLABORATION_*`, `INVITATION_*` | Feature flags plus invitation SMTP/TLS, HTTPS panel origin and encrypted delivery keyring. Keep flags false until fully configured. See [collaboration operations](docs/collaboration/operations.md). |
+| `PASSWORD_RESET_ENABLED` | Password reset by email for Tenant Panel accounts; off by default and requires every `INVITATION_*` setting. |
+| `COLLABORATION_*`, `INVITATION_*` | Feature flags plus invitation SMTP/TLS, HTTPS panel origin and encrypted delivery keyring. Keep flags false until fully configured. See [collaboration operations](docs/collaboration/operations.md) and [email through Amazon SES](docs/email-amazon-ses.md). |
 | `OZMISHOW_RATE_LIMIT_*` | Optional dedicated limiter credentials and protected Redis; see `docker-compose.ozmishow.yml`. Empty service secret disables this integration. |
 | `LOG_LEVEL`, `LOG_FILE`, `OTEL_*` | Logging and tracing. Example disables tracing. Existing OTLP export uses cleartext gRPC: enable it only on a trusted collector network. |
 
