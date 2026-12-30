@@ -149,6 +149,9 @@ var (
 )
 
 func configFileForEnv() string {
+	if path := os.Getenv("AUTOTABLE_CONFIG_FILE"); path != "" {
+		return path
+	}
 	env := os.Getenv("NODE_ENV")
 	if env == "" {
 		env = "development"

@@ -54,6 +54,7 @@ const (
 USER (global)
 */
 type User struct {
+	MFA                  ManagementMFAState `bson:"mfa,omitempty" json:"-"`
 	NormalizedEmail      string             `bson:"normalizedEmail,omitempty" json:"-"`
 	EmailVerifiedAt      *time.Time         `bson:"emailVerifiedAt,omitempty" json:"-"`
 	AuthorizationVersion int64              `bson:"authorizationVersion,omitempty" json:"-"`
@@ -70,6 +71,9 @@ type User struct {
 TENANT (organization)
 */
 type Tenant struct {
+	SecurityPolicy TenantSecurityPolicy `bson:"securityPolicy,omitempty" json:"-"`
+	// Plan is set only by cmd/autotable-plan; empty means Starter.
+	Plan                 string             `bson:"plan,omitempty" json:"-"`
 	AuthorizationVersion int64              `bson:"authorizationVersion,omitempty" json:"-"`
 	ID                   primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
 	Name                 string             `bson:"name" json:"name"`
@@ -178,6 +182,7 @@ type ProjectMembership struct {
 // ManagementPrincipal is the authenticated management identity. TokenRoles are
 // informational only; management authorization is evaluated from live membership.
 type ManagementPrincipal struct {
+	ManagementAuthEvidence
 	UserID     string
 	Email      string
 	TenantID   string
@@ -201,11 +206,14 @@ type ManagementAuthorizationTarget struct {
 }
 
 type ManagementMembershipSnapshot struct {
-	UserActive        bool
-	TenantActive      bool
-	ProjectActive     bool
-	TenantMembership  *TenantMembership
-	ProjectMembership *ProjectMembership
+	UserMFAEnabled       bool
+	TenantSecurityPolicy TenantSecurityPolicy
+	TenantPlan           string
+	UserActive           bool
+	TenantActive         bool
+	ProjectActive        bool
+	TenantMembership     *TenantMembership
+	ProjectMembership    *ProjectMembership
 }
 
 /*

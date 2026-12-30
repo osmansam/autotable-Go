@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/osmansam/autotableGo/middlewares"
 	"github.com/osmansam/autotableGo/models"
 	"github.com/osmansam/autotableGo/repositories"
 	"github.com/osmansam/autotableGo/responses"
@@ -50,6 +51,7 @@ type TenantRegisterInput struct {
 
 // TenantLoginInput represents the login payload
 type TenantLoginInput struct {
+	MFACode  string `json:"mfaCode,omitempty"`
 	Email    string `json:"email" validate:"required,email"`
 	Password string `json:"password" validate:"required"`
 	TenantID string `json:"tenantId,omitempty"` // Optional: specify which tenant to login to
@@ -222,6 +224,7 @@ func TenantRegister(c *fiber.Ctx) error {
 
 // TenantLogin authenticates a user and provides tenant-scoped tokens
 func TenantLogin(c *fiber.Ctx) error {
+	setAuthNoStoreHeaders(c)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -243,6 +246,13 @@ func TenantLogin(c *fiber.Ctx) error {
 		return c.Status(401).JSON(responses.GeneralResponse{Status: 401, Message: "Invalid credentials"})
 	}
 	userID, email := account.ID, account.Email
+	evidence := models.ManagementAuthEvidence{MFAVersion: account.MFA.Version}
+	if account.MFA.Enabled {
+		evidence, err = managementMFAService().Verify(ctx, account.ID, input.MFACode)
+		if err != nil {
+			return managementMFAError(c, err)
+		}
+	}
 	userDoc := bson.M{"name": account.Name}
 
 	// Find user's tenant memberships
@@ -335,6 +345,7 @@ func TenantLogin(c *fiber.Ctx) error {
 		"", // No project context yet
 		selectedMembership.Roles,
 		string(models.RoleScopeTenant),
+		evidence,
 	)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(responses.GeneralResponse{
@@ -368,9 +379,10 @@ func TenantLogin(c *fiber.Ctx) error {
 			"email": email,
 			"name":  userDoc["name"],
 		},
-		"tenant":     tenant,
-		"roles":      selectedMembership.Roles,
-		"allTenants": userTenants,
+		"tenant":                tenant,
+		"roles":                 selectedMembership.Roles,
+		"allTenants":            userTenants,
+		"mfaEnrollmentRequired": services.RequiresTenantMFAEnrollment(models.ManagementMembershipSnapshot{UserMFAEnabled: account.MFA.Enabled, TenantSecurityPolicy: tenant.SecurityPolicy, TenantMembership: &selectedMembership}),
 	})
 }
 
@@ -442,6 +454,7 @@ func SwitchToProject(c *fiber.Ctx) error {
 	}
 
 	email := c.Locals("email").(string)
+	principal, _ := middlewares.ManagementPrincipalFromContext(c)
 
 	// Generate new tokens with project scope
 	tokens, err := utils.GenerateTenantTokens(
@@ -451,6 +464,7 @@ func SwitchToProject(c *fiber.Ctx) error {
 		input.ProjectID,
 		projectMembership.Roles,
 		string(models.RoleScopeProject),
+		principal.ManagementAuthEvidence,
 	)
 	if err != nil {
 		return c.Status(http.StatusInternalServerError).JSON(responses.GeneralResponse{
@@ -485,6 +499,8 @@ func TenantLogout(c *fiber.Ctx) error {
 	if !enforceAuthMutationOrigin(c) {
 		return nil
 	}
+	utils.ClearSSOCookie(c, "browser")
+	utils.ClearSSOCookie(c, "completion")
 	// In a stateless JWT system, logout is handled client-side by removing tokens
 	// Here we can log the logout event for audit purposes
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -524,6 +540,7 @@ func TenantLogout(c *fiber.Ctx) error {
 
 // GetCurrentUser returns the current authenticated tenant user's info
 func GetCurrentUser(c *fiber.Ctx) error {
+	setAuthNoStoreHeaders(c)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

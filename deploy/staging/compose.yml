@@ -1,0 +1,97 @@
+# Preparation only: never started by a push or a build. Use a separate database.
+name: ${STAGING_PROJECT_NAME:?Use the generated compose.env}
+services:
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, 'yes', --requirepass, '${STAGING_REDIS_PASSWORD:?Required}']
+    volumes: [redis-data:/data]
+    restart: unless-stopped
+    networks: [private]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      REDIS_PASSWORD: ${STAGING_REDIS_PASSWORD:?Required}
+  api:
+    build:
+      context: ${BACKEND_DIRECTORY:?Required}
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+    env_file: ['${STAGING_DIRECTORY:?Required}/api.env']
+    volumes:
+      - ${STAGING_DIRECTORY:?Required}/staging.json:/run/autotable/staging.json:ro
+      - api-temp:/app/temp
+      - api-logs:/app/logs
+    depends_on:
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    networks:
+      private:
+        aliases: [api.internal]
+      outbound: {}
+    healthcheck:
+      test: [CMD, wget, --quiet, --spider, 'http://127.0.0.1:4000/ready']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  csp-reports:
+    build:
+      context: ${PANEL_DIRECTORY:?Required}
+      dockerfile: deploy/Dockerfile.csp
+    networks: [private]
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+  panel:
+    build:
+      context: ${PANEL_DIRECTORY:?Required}
+      args:
+        APP_RELEASE: ${PANEL_RELEASE:?Required}
+        VITE_API_URL: ${STAGING_API_URL:-/api/v1}
+        VITE_RUNTIME_APP_URL: ${STAGING_PANEL_ORIGIN:-https://${STAGING_HOSTNAME:?Required}}
+        VITE_APP_ENV: staging
+    depends_on:
+      api: {condition: service_healthy}
+      csp-reports: {condition: service_started}
+    networks: [private]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+  edge:
+    build:
+      context: ${PANEL_DIRECTORY:?Required}
+      target: nginx-runtime
+    environment:
+      STAGING_HOSTNAME: ${STAGING_HOSTNAME:?Required}
+      STAGING_PANEL_HOSTNAME: ${STAGING_PANEL_HOSTNAME:-${STAGING_HOSTNAME:?Required}}
+    volumes:
+      - ${STAGING_EDGE_TEMPLATE:-./edge.conf.template}:/etc/nginx/templates/default.conf.template:ro
+      - ${STAGING_DIRECTORY:?Required}/tls.crt:/run/tls/server.crt:ro
+      - ${STAGING_DIRECTORY:?Required}/tls.key:/run/tls/server.key:ro
+    ports: ['${STAGING_BIND_ADDRESS:-127.0.0.1}:${STAGING_HTTPS_PORT:-8443}:443']
+    depends_on: [panel]
+    # A published listener needs a non-internal ingress network.
+    networks: [private, ingress]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+volumes:
+  redis-data: {}
+  api-temp: {}
+  api-logs: {}
+networks:
+  private: {internal: true}
+  outbound: {}
+  ingress: {}

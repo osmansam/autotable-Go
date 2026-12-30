@@ -2,6 +2,8 @@
 
 AutoTable is a multi-tenant API built with Go, Fiber v2, MongoDB and Redis. It serves dynamic schemas/records/workflows, management and application authentication, collaboration, uploads, localization and project WebSocket events.
 
+Management accounts can opt into authenticator-app MFA with one-time recovery codes. Configure the optional `MANAGEMENT_MFA_ENCRYPTION_KEY` before enrollment. The panel exposes **Account security** in the tenant workspace and **Record history** for project users with audit-read permission. History uses retained audit events and omits common credential fields. See [enterprise security rollout](docs/security/enterprise-security-rollout.md) for API contracts, operational prerequisites, verification and follow-on SSO/compliance work.
+
 ## Local prerequisites
 
 - **Go 1.26.12** (the module pins this toolchain), Python 3, Make and a C toolchain for Go race tests. Go may download the pinned toolchain automatically.
@@ -120,3 +122,7 @@ Ingress checks make read-only requests to the supplied HTTPS staging API `/healt
 `make release-check` combines quality checks, disposable Mongo integration tests, key-format validation and the image/mount/ingress gates. Supply the explicit staging variables above and the intended private environment configuration. It is a verification target: it never deploys or rotates keys. Do not run staging checks using production mount paths or secretly substitute production endpoints.
 
 Before a manual release, operators must still verify customer login/refresh and domain isolation, WebSocket reconnect/events, uploads/logs on actual mounts, and any enabled OAuth/cloud/translation/invitation integrations. Plan any signing-key rotation and resulting reauthentication across every replica. These actions require real staging/customer context; automated minimum checks do not certify them.
+
+### Staging security pilot
+
+The isolated staging bundle and repeatable HTTPS/Keycloak browser smoke are documented in [the staging pilot guide](docs/security/staging-pilot.md). The preparation script generates private staging-only keys/configuration without reading `.env` or deploying anything. The browser fixture is available only in integration builds; production SSO network restrictions remain enforced.

@@ -9,6 +9,8 @@ import (
 // TenantAuthRoutes sets up all tenant authentication routes
 func TenantAuthRoutes(app *fiber.App) {
 	ManagementInvitationRoutes(app)
+	ManagementSSORoutes(app)
+	TenantSecurityRoutes(app)
 	projectManagementAuth := app.Group("/api/v1/:tenantSlug/:projectSlug/tenant-auth")
 	app.Get("/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", strictManagementRouteHandlers("GET", "/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", controllers.ManagementProjectSession)...)
 	projectManagementAuth.Post("/refresh", middlewares.DefaultBodySizeLimit(), middlewares.PublicRateLimit(), controllers.ManagementProjectRefresh)
@@ -29,6 +31,18 @@ func TenantAuthRoutes(app *fiber.App) {
 
 	// Get current user info
 	app.Get("/api/v1/tenant/auth/me", strictManagementRouteHandlers("GET", "/api/v1/tenant/auth/me", middlewares.GeneralRateLimit(), controllers.GetCurrentUser)...)
+	app.Get("/api/v1/tenant/auth/mfa", strictManagementRouteHandlers("GET", "/api/v1/tenant/auth/mfa", middlewares.GeneralRateLimit(), controllers.ManagementMFAStatus)...)
+	for _, route := range []struct {
+		path    string
+		handler fiber.Handler
+	}{
+		{"/api/v1/tenant/auth/mfa/enroll", controllers.BeginManagementMFA},
+		{"/api/v1/tenant/auth/mfa/confirm", controllers.ConfirmManagementMFA},
+		{"/api/v1/tenant/auth/mfa/disable", controllers.DisableManagementMFA},
+		{"/api/v1/tenant/auth/mfa/recovery-codes", controllers.RegenerateManagementMFARecovery},
+	} {
+		app.Post(route.path, strictManagementRouteHandlers("POST", route.path, middlewares.DefaultBodySizeLimit(), middlewares.AuthRateLimit(), route.handler)...)
+	}
 
 	// Switch to project context (requires tenant auth)
 	app.Post("/api/v1/tenant/auth/switch-project", strictManagementRouteHandlers("POST", "/api/v1/tenant/auth/switch-project", middlewares.GeneralRateLimit(), middlewares.DefaultBodySizeLimit(), controllers.SwitchToProject)...)

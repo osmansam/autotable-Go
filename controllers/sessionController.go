@@ -68,7 +68,7 @@ func TenantSession(c *fiber.Ctx) error {
 		}
 		return sendAnonymousSession(c)
 	}
-	if err := middlewares.ValidateManagementSession(c.UserContext(), models.ManagementPrincipal{UserID: claims.UserID, TenantID: claims.TenantID, FamilyID: claims.FamilyID, Scope: claims.Scope}); err != nil {
+	if err := middlewares.ValidateManagementSession(c.UserContext(), utils.ManagementPrincipalFromClaims(claims)); err != nil {
 		if errors.Is(err, repositories.ErrManagementSessionInvalid) {
 			return c.Status(401).JSON(fiber.Map{"error": "Management session expired or revoked"})
 		}
@@ -82,7 +82,7 @@ func TenantSession(c *fiber.Ctx) error {
 	if err != nil {
 		return sendAnonymousSession(c)
 	}
-	return c.JSON(fiber.Map{"authenticated": true, "user": fiber.Map{"id": claims.UserID, "email": claims.Email}, "tenantId": claims.TenantID, "roles": roles})
+	return c.JSON(fiber.Map{"authenticated": true, "user": fiber.Map{"id": claims.UserID, "email": claims.Email}, "tenantId": claims.TenantID, "roles": roles, "mfaEnrollmentRequired": services.RequiresTenantMFAEnrollment(snapshot)})
 }
 
 func ManagementProjectSession(c *fiber.Ctx) error {

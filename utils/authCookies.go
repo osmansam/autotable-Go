@@ -150,3 +150,11 @@ func clearAuthCookieWithPath(c *fiber.Ctx, name, path string) {
 func isProductionCookieEnvironment() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("NODE_ENV")), "production")
 }
+
+// SSO state and completion credentials stay in short-lived, host-only HttpOnly
+// cookies. Lax permits the top-level GET callback from an external provider.
+func SSOCookieName(kind string) string { return AuthCookieName("management_sso", kind) }
+func SetSSOCookie(c *fiber.Ctx, kind, value string) {
+	setAuthCookie(c, SSOCookieName(kind), value, time.Now().Add(5*time.Minute).Unix())
+}
+func ClearSSOCookie(c *fiber.Ctx, kind string) { clearAuthCookie(c, SSOCookieName(kind)) }

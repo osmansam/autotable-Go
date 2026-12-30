@@ -12,6 +12,10 @@ import (
 type ManagementPermission string
 
 const (
+	PermissionTenantSecurityRead         ManagementPermission = "tenant.security.read"
+	PermissionTenantSecurityManage       ManagementPermission = "tenant.security.manage"
+	PermissionTenantSSORead              ManagementPermission = "tenant.sso.read"
+	PermissionTenantSSOManage            ManagementPermission = "tenant.sso.manage"
 	PermissionTenantAccountRead          ManagementPermission = "tenant.account.read"
 	PermissionTenantProjectsDiscover     ManagementPermission = "tenant.projects.discover"
 	PermissionTenantProjectRead          ManagementPermission = "tenant.project.read"
@@ -73,6 +77,10 @@ func NewManagementAuthorizationService(repository ManagementMembershipRepository
 }
 
 var managementPermissionRoles = map[ManagementPermission][]string{
+	PermissionTenantSecurityRead:         {models.TenantRoleOwner, models.TenantRoleAdmin},
+	PermissionTenantSecurityManage:       {models.TenantRoleOwner, models.TenantRoleAdmin},
+	PermissionTenantSSORead:              {models.TenantRoleOwner, models.TenantRoleAdmin},
+	PermissionTenantSSOManage:            {models.TenantRoleOwner, models.TenantRoleAdmin},
 	PermissionTenantAccountRead:          {models.TenantRoleOwner, models.TenantRoleAdmin, models.TenantRoleBilling, models.TenantRoleAuditor, models.TenantRoleMember},
 	PermissionTenantProjectsDiscover:     {models.TenantRoleOwner, models.TenantRoleAdmin, models.TenantRoleBilling, models.TenantRoleAuditor, models.TenantRoleMember},
 	PermissionTenantProjectRead:          {models.TenantRoleOwner, models.TenantRoleAdmin, models.TenantRoleBilling, models.TenantRoleAuditor, models.TenantRoleMember},
@@ -164,6 +172,9 @@ func AuthorizeManagementSnapshot(subject ManagementAuthorizationSubject, target 
 	}
 	if !containsAnyRole(actualRoles, roles) {
 		return ErrManagementForbidden
+	}
+	if permission != PermissionTenantAccountRead && RequiresTenantMFAEnrollment(snapshot) {
+		return ErrTenantMFAEnrollmentRequired
 	}
 	return nil
 }

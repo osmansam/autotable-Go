@@ -2,6 +2,7 @@ package middlewares
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"testing"
@@ -115,5 +116,53 @@ func TestAccountManagementBoundary(t *testing.T) {
 	}
 	if !isProtectedAccountContainer(&models.ContainerModel{IsAuthContainer: true}) || !isProtectedAccountContainer(&models.ContainerModel{SchemaName: "role"}) || isProtectedAccountContainer(&models.ContainerModel{SchemaName: "products"}) {
 		t.Fatal("incorrect protected collection selection")
+	}
+}
+
+// A policy denial on account data must preserve the same machine-readable
+// contract as strict management routes, regardless of credential transport.
+func TestAccountManagementMFAEnrollmentResponse(t *testing.T) {
+	t.Cleanup(OverrideManagementSessionValidator(func(context.Context, models.ManagementPrincipal) error { return nil }))
+	t.Setenv("TENANT_JWT_SECRET", "account-policy-management-secret")
+	t.Setenv("NODE_ENV", "development")
+	token, err := utils.GenerateTenantTokens("operator", "owner@example.test", "tenant", "project", []string{models.ProjectRoleAdmin}, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cookie=%v", cookie), func(t *testing.T) {
+			for _, permission := range []services.ManagementPermission{services.PermissionProjectConfigRead, services.PermissionProjectSchemaWrite} {
+				snapshot := models.ManagementMembershipSnapshot{UserActive: true, TenantActive: true, ProjectActive: true, TenantSecurityPolicy: models.TenantSecurityPolicy{MFAMode: "all"}, TenantMembership: &models.TenantMembership{Status: models.MembershipStatusActive, Roles: []string{models.TenantRoleMember}}, ProjectMembership: &models.ProjectMembership{Status: models.MembershipStatusActive, Roles: []string{models.ProjectRoleAdmin}}}
+				authorizer := accountTestAuthorizer(func(_ context.Context, subject services.ManagementAuthorizationSubject, target services.ManagementAuthorizationTarget, p services.ManagementPermission) error {
+					return fmt.Errorf("account data authorization: %w", services.AuthorizeManagementSnapshot(subject, target, p, snapshot))
+				})
+				app := fiber.New()
+				app.Get("/api/v1/:tenantSlug/:projectSlug/dynamic/auth", func(c *fiber.Ctx) error {
+					return requireAccountManagement(c, "tenant", "project", permission, authorizer, true)
+				}, func(c *fiber.Ctx) error {
+					t.Error("policy denial reached protected data handler")
+					return c.SendStatus(204)
+				})
+				request := httptest.NewRequest("GET", "/api/v1/acme/inventory/dynamic/auth", nil)
+				if cookie {
+					request.Header.Set("Cookie", utils.ManagementProjectAuthCookieName("acme", "inventory", "access")+"="+token.AccessToken)
+				} else {
+					request.Header.Set("Authorization", "Bearer "+token.AccessToken)
+				}
+				response, err := app.Test(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var body struct {
+					Status int
+					Data   struct{ Code string }
+				}
+				err = json.NewDecoder(response.Body).Decode(&body)
+				response.Body.Close()
+				if err != nil || response.StatusCode != 403 || body.Status != 403 || body.Data.Code != "mfa_enrollment_required" || response.Header.Get("Cache-Control") != "no-store" {
+					t.Fatalf("%s: status=%d cache=%q body=%+v decode=%v", permission, response.StatusCode, response.Header.Get("Cache-Control"), body, err)
+				}
+			}
+		})
 	}
 }

@@ -52,6 +52,19 @@ func containerMetadataContract(path string) ManagementRouteContract {
 }
 
 var approvedManagementRouteContracts = []ManagementRouteContract{
+	contract("GET", "/api/v1/tenant/auth/security-policy", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSecurityRead),
+	contract("PUT", "/api/v1/tenant/auth/security-policy", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSecurityManage),
+	contract("GET", "/api/v1/tenant/auth/security-policy/history", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSecurityRead),
+	contract("GET", "/api/v1/tenant/auth/sso/config", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSSORead),
+	contract("PUT", "/api/v1/tenant/auth/sso/config", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSSOManage),
+	contract("DELETE", "/api/v1/tenant/auth/sso/config", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSSOManage),
+	contract("GET", "/api/v1/tenant/auth/sso/account", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
+	contract("POST", "/api/v1/tenant/auth/sso/link", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
+	contract("POST", "/api/v1/tenant/auth/sso/unlink", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
+	contract("POST", "/api/v1/tenant/auth/sso/start", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
+	contract("GET", "/api/v1/tenant/auth/sso/callback", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
+	contract("POST", "/api/v1/tenant/auth/sso/complete", IdentityPublicManagementAuth, ManagementScopeNone, ManagementPermissionNone),
+
 	contract("GET", "/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", IdentityManagement, ManagementScopeProject, services.PermissionProjectConfigRead),
 	contract("GET", "/api/v1/tenant/integrations/external-api-credentials", IdentityManagement, ManagementScopeTenant, services.PermissionTenantIntegrationsRead),
 	contract("POST", "/api/v1/tenant/integrations/external-api-credentials", IdentityManagement, ManagementScopeTenant, services.PermissionTenantIntegrationsManage),
@@ -68,6 +81,11 @@ var approvedManagementRouteContracts = []ManagementRouteContract{
 	contract("POST", "/api/v1/tenant/auth/refresh", IdentityPublicManagementAuth, ManagementScopeTenant, ManagementPermissionNone),
 	contract("POST", "/api/v1/tenant/auth/logout", IdentityPublicManagementAuth, ManagementScopeTenant, ManagementPermissionNone),
 	contract("GET", "/api/v1/tenant/auth/me", IdentityManagement, ManagementScopeAny, services.PermissionTenantAccountRead),
+	contract("GET", "/api/v1/tenant/auth/mfa", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
+	contract("POST", "/api/v1/tenant/auth/mfa/enroll", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
+	contract("POST", "/api/v1/tenant/auth/mfa/confirm", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
+	contract("POST", "/api/v1/tenant/auth/mfa/disable", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
+	contract("POST", "/api/v1/tenant/auth/mfa/recovery-codes", IdentityManagement, ManagementScopeTenant, services.PermissionTenantAccountRead),
 	contract("POST", "/api/v1/tenant/auth/switch-project", IdentityManagement, ManagementScopeTenantToProject, services.PermissionProjectConfigRead),
 
 	contract("POST", "/api/v1/tenant/projects/", IdentityManagement, ManagementScopeTenant, services.PermissionTenantProjectsCreate),
@@ -134,6 +152,7 @@ var approvedManagementRouteContracts = []ManagementRouteContract{
 	contract("GET", "/api/v1/:tenantSlug/:projectSlug/admin/audit-logs/config", IdentityManagement, ManagementScopeProject, services.PermissionProjectAuditConfigure),
 	contract("PATCH", "/api/v1/:tenantSlug/:projectSlug/admin/audit-logs/config", IdentityManagement, ManagementScopeProject, services.PermissionProjectAuditConfigure),
 	contract("GET", "/api/v1/:tenantSlug/:projectSlug/admin/audit-logs/", IdentityManagement, ManagementScopeProject, services.PermissionProjectAuditRead),
+	contract("GET", "/api/v1/:tenantSlug/:projectSlug/admin/audit-logs/records/:schemaName/:documentId", IdentityManagement, ManagementScopeProject, services.PermissionProjectAuditRead),
 }
 
 func ApprovedManagementRouteContracts() []ManagementRouteContract {

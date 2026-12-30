@@ -1,0 +1,9 @@
+{
+  "redis": { "host": "redis", "port": "6379", "password": "" },
+  "mongo": { "pool": { "minPoolSize": 0, "maxPoolSize": 25, "connectTimeoutSeconds": 10 } },
+  "app": { "port": 4000 },
+  "panel": { "host": "https://staging.example.test" },
+  "corsWhitelist": ["https://staging.example.test"],
+  "migrationEnabled": false,
+  "audit": { "logRetentionDays": 30 }
+}

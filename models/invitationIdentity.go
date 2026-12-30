@@ -6,24 +6,26 @@ import (
 )
 
 type InvitationContinuation struct {
-	ID                primitive.ObjectID `bson:"_id" json:"-"`
-	InvitationID      primitive.ObjectID `bson:"invitationId" json:"-"`
-	InvitationVersion int64              `bson:"invitationVersion" json:"-"`
-	HandleHash        string             `bson:"handleHash" json:"-"`
-	Purpose           string             `bson:"purpose" json:"-"`
-	Status            string             `bson:"status" json:"-"`
-	UserID            primitive.ObjectID `bson:"userId,omitempty" json:"-"`
-	AccountVersion    int64              `bson:"accountVersion" json:"-"`
-	AuthenticatedAt   time.Time          `bson:"authenticatedAt,omitempty" json:"-"`
-	ProofExpiresAt    time.Time          `bson:"proofExpiresAt,omitempty" json:"-"`
-	ExpiresAt         time.Time          `bson:"expiresAt" json:"-"`
-	CreatedAt         time.Time          `bson:"createdAt" json:"-"`
-	UpdatedAt         time.Time          `bson:"updatedAt" json:"-"`
+	MFAEvidence       ManagementAuthEvidence `bson:"mfaEvidence" json:"-"`
+	ID                primitive.ObjectID     `bson:"_id" json:"-"`
+	InvitationID      primitive.ObjectID     `bson:"invitationId" json:"-"`
+	InvitationVersion int64                  `bson:"invitationVersion" json:"-"`
+	HandleHash        string                 `bson:"handleHash" json:"-"`
+	Purpose           string                 `bson:"purpose" json:"-"`
+	Status            string                 `bson:"status" json:"-"`
+	UserID            primitive.ObjectID     `bson:"userId,omitempty" json:"-"`
+	AccountVersion    int64                  `bson:"accountVersion" json:"-"`
+	AuthenticatedAt   time.Time              `bson:"authenticatedAt,omitempty" json:"-"`
+	ProofExpiresAt    time.Time              `bson:"proofExpiresAt,omitempty" json:"-"`
+	ExpiresAt         time.Time              `bson:"expiresAt" json:"-"`
+	CreatedAt         time.Time              `bson:"createdAt" json:"-"`
+	UpdatedAt         time.Time              `bson:"updatedAt" json:"-"`
 }
 
 // AccountVersion tracks credential/email identity changes, not the authorization
 // counter touched by grant fences. This value is never supplied by a client.
 type InvitationIdentityProof struct {
+	MFAEvidence           ManagementAuthEvidence
 	ContinuationID        primitive.ObjectID
 	UserID                string
 	NormalizedEmail       string
@@ -67,10 +69,11 @@ type AcceptProjectInvitationInput struct {
 	Password           []byte                  `json:"-"`
 }
 type AcceptedProjectInvitation struct {
-	User        User     `json:"user"`
-	Tenant      Tenant   `json:"tenant"`
-	AllTenants  []Tenant `json:"allTenants"`
-	Project     Project  `json:"project"`
-	TenantRoles []string `json:"tenantRoles"`
-	Roles       []string `json:"roles"`
+	AuthEvidence ManagementAuthEvidence `json:"-"`
+	User         User                   `json:"user"`
+	Tenant       Tenant                 `json:"tenant"`
+	AllTenants   []Tenant               `json:"allTenants"`
+	Project      Project                `json:"project"`
+	TenantRoles  []string               `json:"tenantRoles"`
+	Roles        []string               `json:"roles"`
 }

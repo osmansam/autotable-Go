@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/osmansam/autotableGo/configs"
+	"github.com/osmansam/autotableGo/middlewares"
 	"github.com/osmansam/autotableGo/models"
 	"github.com/osmansam/autotableGo/repositories"
 	"github.com/osmansam/autotableGo/responses"
@@ -28,6 +29,10 @@ func InvitationMutationOrigin(c *fiber.Ctx) error {
 	return c.Next()
 }
 func invitationError(c *fiber.Ctx, err error) error {
+	if errors.Is(err, services.ErrMFARequired) || errors.Is(err, utils.ErrInvalidMFACode) || errors.Is(err, services.ErrMFARateLimited) || errors.Is(err, services.ErrMFAUnavailable) || errors.Is(err, services.ErrMFAConflict) {
+		return managementMFAError(c, err)
+	}
+
 	status, code, message := 503, "invitation_unavailable", "Invitations are temporarily unavailable. Please try again."
 	switch {
 	case errors.Is(err, services.ErrCollaborationInvalid):
@@ -86,7 +91,7 @@ func currentInvitationAccount(c *fiber.Ctx, db *mongo.Database) (*models.User, e
 		if err != nil || parsed.Scope != utils.TokenScopeTenant || parsed.RoleScope != string(models.RoleScopeTenant) || parsed.ProjectID != "" {
 			continue
 		}
-		principal := models.ManagementPrincipal{UserID: parsed.UserID, TenantID: parsed.TenantID, Scope: parsed.Scope, FamilyID: parsed.FamilyID}
+		principal := utils.ManagementPrincipalFromClaims(parsed)
 		if refresh {
 			err = repo.ValidateManagementRefreshIdentity(c.UserContext(), principal, parsed.ID, time.Now())
 		} else {
@@ -202,6 +207,7 @@ func CancelProjectInvitationContinuation(c *fiber.Ctx) error {
 }
 func ReauthenticateProjectInvitation(c *fiber.Ctx) error {
 	var body struct {
+		MFACode  string `json:"mfaCode,omitempty"`
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
@@ -222,7 +228,7 @@ func ReauthenticateProjectInvitation(c *fiber.Ctx) error {
 	}
 	password := []byte(body.Password)
 	defer clear(password)
-	handle, proof, err := identity.Reauthenticate(c.UserContext(), c.Cookies(utils.InvitationContinuationCookieName()), body.Email, password)
+	handle, proof, err := identity.Reauthenticate(c.UserContext(), c.Cookies(utils.InvitationContinuationCookieName()), body.Email, password, body.MFACode)
 	if err != nil {
 		return invitationError(c, err)
 	}
@@ -287,14 +293,14 @@ func startManagementSessionInDatabase(ctx context.Context, db *mongo.Database, t
 	if err != nil {
 		return err
 	}
-	return services.NewAuthSessionService(repositories.NewAuthSessionRepositoryWithCollection(db.Collection("auth_sessions"))).Start(ctx, services.AuthSessionStart{Identity: "management", FamilyID: claims.FamilyID, RefreshTokenID: claims.ID, Scope: claims.Scope, UserID: claims.UserID, TenantID: claims.TenantID, ProjectID: claims.ProjectID, ExpiresAt: time.Unix(tokens.RTExpires, 0)})
+	return services.NewAuthSessionService(repositories.NewAuthSessionRepositoryWithCollection(db.Collection("auth_sessions"))).Start(ctx, services.AuthSessionStart{ManagementAuthEvidence: claims.ManagementAuthEvidence, Identity: "management", FamilyID: claims.FamilyID, RefreshTokenID: claims.ID, Scope: claims.Scope, UserID: claims.UserID, TenantID: claims.TenantID, ProjectID: claims.ProjectID, ExpiresAt: time.Unix(tokens.RTExpires, 0)})
 }
 func invitationSessionTokens(ctx context.Context, db *mongo.Database, result models.AcceptedProjectInvitation) (*utils.TenantTokenDetails, *utils.TenantTokenDetails, error) {
-	tenant, err := utils.GenerateTenantTokens(result.User.ID.Hex(), result.User.Email, result.Tenant.ID.Hex(), "", result.TenantRoles, string(models.RoleScopeTenant))
+	tenant, err := utils.GenerateTenantTokens(result.User.ID.Hex(), result.User.Email, result.Tenant.ID.Hex(), "", result.TenantRoles, string(models.RoleScopeTenant), result.AuthEvidence)
 	if err != nil {
 		return nil, nil, err
 	}
-	project, err := utils.GenerateTenantTokens(result.User.ID.Hex(), result.User.Email, result.Tenant.ID.Hex(), result.Project.ID.Hex(), result.Roles, string(models.RoleScopeProject))
+	project, err := utils.GenerateTenantTokens(result.User.ID.Hex(), result.User.Email, result.Tenant.ID.Hex(), result.Project.ID.Hex(), result.Roles, string(models.RoleScopeProject), result.AuthEvidence)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -489,6 +495,10 @@ func SwitchManagementTenant(c *fiber.Ctx) error {
 	if err != nil {
 		return collaborationError(c, err)
 	}
+	principal, _ := middlewares.ManagementPrincipalFromContext(c)
+	if principal.SSOConnectionID != "" && body.TenantID != actor.TenantID {
+		return collaborationError(c, services.ErrManagementForbidden)
+	}
 	db := collaborationDatabase()
 	tenantOID, parseErr := primitive.ObjectIDFromHex(body.TenantID)
 	if parseErr != nil {
@@ -518,18 +528,21 @@ func SwitchManagementTenant(c *fiber.Ctx) error {
 	if err := db.Collection("tenants").FindOne(c.UserContext(), bson.M{"_id": tenantID, "isActive": true}).Decode(&tenant); err != nil {
 		return collaborationError(c, err)
 	}
-	tokens, err := utils.GenerateTenantTokens(account.ID.Hex(), account.Email, body.TenantID, "", roles, string(models.RoleScopeTenant))
+	tokens, err := utils.GenerateTenantTokens(account.ID.Hex(), account.Email, body.TenantID, "", roles, string(models.RoleScopeTenant), principal.ManagementAuthEvidence)
 	if err != nil {
 		return collaborationError(c, err)
 	}
 	if err := startManagementSessionInDatabase(c.UserContext(), db, tokens); err != nil {
 		return collaborationError(c, err)
 	}
-	tenants, err := services.ActiveManagementTenants(c.UserContext(), db, userID)
+	tenants := []models.Tenant{tenant}
+	if principal.SSOConnectionID == "" {
+		tenants, err = services.ActiveManagementTenants(c.UserContext(), db, userID)
+	}
 	if err != nil {
 		return collaborationError(c, err)
 	}
 	utils.SetAuthCookies(c, utils.TokenScopeTenant, tenantCookieTokens(tokens))
 	setAuthNoStoreHeaders(c)
-	return c.JSON(responses.GeneralResponse{Status: 200, Message: "Tenant switched", Data: &fiber.Map{"user": account, "tenant": tenant, "allTenants": tenants, "roles": roles}})
+	return c.JSON(responses.GeneralResponse{Status: 200, Message: "Tenant switched", Data: &fiber.Map{"user": account, "tenant": tenant, "allTenants": tenants, "roles": roles, "mfaEnrollmentRequired": services.RequiresTenantMFAEnrollment(snapshot)}})
 }

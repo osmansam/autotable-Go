@@ -32,7 +32,13 @@ func (r *AuthSessionRepository) ValidateManagementFamily(ctx context.Context, p 
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return ErrManagementSessionInvalid
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if (session.SSOConnectionID != "" || p.SSOConnectionID != "") && session.ManagementAuthEvidence != p.ManagementAuthEvidence {
+		return ErrManagementSessionInvalid
+	}
+	return r.validateManagementMFA(ctx, session)
 }
 
 // RotateManagement may adopt a legacy family only after the caller has verified
@@ -46,6 +52,12 @@ func (r *AuthSessionRepository) RotateManagement(ctx context.Context, familyID, 
 	var session models.AuthSession
 	if err := r.collection.FindOne(ctx, bson.M{"familyId": familyID, "sessionKey": familyID, "identity": "management"}).Decode(&session); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
+			return models.RefreshRotationReuse, nil
+		}
+		return "", err
+	}
+	if err := r.validateManagementMFA(ctx, session); err != nil {
+		if errors.Is(err, ErrManagementSessionInvalid) {
 			return models.RefreshRotationReuse, nil
 		}
 		return "", err
@@ -78,6 +90,11 @@ func (r *AuthSessionRepository) EnsureIndexes(ctx context.Context) error {
 func (r *AuthSessionRepository) Create(ctx context.Context, session models.AuthSession) error {
 	if session.FamilyID == "" {
 		return errors.New("session family is required")
+	}
+	if session.Identity == "management" {
+		if err := r.validateManagementMFA(ctx, session); err != nil {
+			return err
+		}
 	}
 	if session.Identity == "management" && session.Scope == "project" {
 		user, e1 := primitive.ObjectIDFromHex(session.UserID)
@@ -209,7 +226,10 @@ func (r *AuthSessionRepository) ValidateManagementRefreshIdentity(ctx context.Co
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return ErrManagementSessionInvalid
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return r.validateManagementMFA(ctx, session)
 }
 
 // Version-bounded revocation is idempotent even when audit persistence retries.

@@ -26,3 +26,6 @@ temp_*.so
 build
 
 temp_*.go
+
+# Generated staging environments and private keys must never enter image layers.
+.staging

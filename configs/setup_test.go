@@ -301,3 +301,14 @@ func resetRedisCircuit() {
 	redisCircuit.openedUntil = time.Time{}
 	redisCircuit.halfOpenInFlight = false
 }
+
+func TestExplicitAppConfigKeepsProductionCookieMode(t *testing.T) {
+	t.Setenv("NODE_ENV", "production")
+	t.Setenv("AUTOTABLE_CONFIG_FILE", "/run/autotable/staging.json")
+	if got := configFileForEnv(); got != "/run/autotable/staging.json" {
+		t.Fatalf("config override = %q", got)
+	}
+	if got := os.Getenv("NODE_ENV"); got != "production" {
+		t.Fatalf("cookie environment changed to %q", got)
+	}
+}

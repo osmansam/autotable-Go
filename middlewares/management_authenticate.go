@@ -38,6 +38,11 @@ func ManagementPrincipalFromContext(c *fiber.Ctx) (ManagementPrincipal, bool) {
 	return principal, ok
 }
 
+func respondMFAEnrollmentRequired(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"status": fiber.StatusForbidden, "message": "Set up two-factor authentication to access this workspace.", "data": fiber.Map{"code": "mfa_enrollment_required"}})
+}
+
 type ManagementTargetResolver func(*fiber.Ctx) (services.ManagementAuthorizationTarget, error)
 
 func RequireManagementPermission(authorizer services.ManagementAuthorizer, permission services.ManagementPermission, targetResolver ManagementTargetResolver) fiber.Handler {
@@ -53,6 +58,9 @@ func RequireManagementPermission(authorizer services.ManagementAuthorizer, permi
 		err = authorizer.Authorize(c.UserContext(), services.ManagementAuthorizationSubject{
 			UserID: principal.UserID, TenantID: principal.TenantID, TokenRoles: append([]string(nil), principal.TokenRoles...),
 		}, target, permission)
+		if errors.Is(err, services.ErrTenantMFAEnrollmentRequired) {
+			return respondMFAEnrollmentRequired(c)
+		}
 		if errors.Is(err, services.ErrManagementAuthorizationUnavailable) {
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "Management authorization is temporarily unavailable"})
 		}
@@ -89,11 +97,7 @@ func authenticateManagementPrincipal(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Invalid or expired management token"})
 	}
 
-	principal := ManagementPrincipal{
-		UserID: claims.UserID, Email: claims.Email, TenantID: claims.TenantID, ProjectID: claims.ProjectID,
-		Scope: claims.Scope, RoleScope: claims.RoleScope, TokenRoles: append([]string(nil), claims.Roles...),
-		TokenID: claims.ID, FamilyID: claims.FamilyID,
-	}
+	principal := utils.ManagementPrincipalFromClaims(claims)
 	ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
 	err = ValidateManagementSession(ctx, principal)
 	cancel()

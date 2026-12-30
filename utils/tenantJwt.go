@@ -15,6 +15,7 @@ import (
 
 // TenantTokenClaims represents the claims stored in a tenant user JWT
 type TenantTokenClaims struct {
+	models.ManagementAuthEvidence
 	UserID    string   `json:"user_id"`
 	Email     string   `json:"email"`
 	TenantID  string   `json:"tenant_id"`
@@ -25,6 +26,20 @@ type TenantTokenClaims struct {
 	Scope     string   `json:"scope"`
 	FamilyID  string   `json:"family_id"`
 	jwt.RegisteredClaims
+}
+
+// ManagementPrincipalFromClaims copies all signed management authentication
+// evidence. Call only after verifying token type, audience and endpoint scope.
+func ManagementPrincipalFromClaims(claims *TenantTokenClaims) models.ManagementPrincipal {
+	if claims == nil {
+		return models.ManagementPrincipal{}
+	}
+	return models.ManagementPrincipal{
+		ManagementAuthEvidence: claims.ManagementAuthEvidence,
+		UserID:                 claims.UserID, Email: claims.Email, TenantID: claims.TenantID, ProjectID: claims.ProjectID,
+		Scope: claims.Scope, RoleScope: claims.RoleScope, TokenRoles: append([]string(nil), claims.Roles...),
+		TokenID: claims.ID, FamilyID: claims.FamilyID,
+	}
 }
 
 const TenantTokenAudience = "autoapi-tenant"
@@ -48,11 +63,15 @@ type TenantTokenDetails struct {
 // GenerateTenantTokens generates access and refresh tokens for a tenant user
 // For tenant-level access, pass empty string for projectID
 // For project-level access, pass the projectID
-func GenerateTenantTokens(userID, email, tenantID, projectID string, roles []string, roleScope string) (*TenantTokenDetails, error) {
-	return GenerateTenantTokensForFamily(userID, email, tenantID, projectID, roles, roleScope, uuid.NewString())
+func GenerateTenantTokens(userID, email, tenantID, projectID string, roles []string, roleScope string, evidence ...models.ManagementAuthEvidence) (*TenantTokenDetails, error) {
+	return GenerateTenantTokensForFamily(userID, email, tenantID, projectID, roles, roleScope, uuid.NewString(), evidence...)
 }
 
-func GenerateTenantTokensForFamily(userID, email, tenantID, projectID string, roles []string, roleScope, familyID string) (*TenantTokenDetails, error) {
+func GenerateTenantTokensForFamily(userID, email, tenantID, projectID string, roles []string, roleScope, familyID string, evidence ...models.ManagementAuthEvidence) (*TenantTokenDetails, error) {
+	authEvidence := models.ManagementAuthEvidence{}
+	if len(evidence) > 0 {
+		authEvidence = evidence[0]
+	}
 	secret, err := tenantJWTSecret()
 	if err != nil {
 		return nil, err
@@ -68,15 +87,16 @@ func GenerateTenantTokensForFamily(userID, email, tenantID, projectID string, ro
 
 	// Access Token
 	atClaims := TenantTokenClaims{
-		UserID:    userID,
-		Email:     email,
-		TenantID:  tenantID,
-		ProjectID: projectID,
-		Roles:     roles,
-		RoleScope: roleScope,
-		TokenType: TokenTypeAccess,
-		Scope:     scope,
-		FamilyID:  familyID,
+		ManagementAuthEvidence: authEvidence,
+		UserID:                 userID,
+		Email:                  email,
+		TenantID:               tenantID,
+		ProjectID:              projectID,
+		Roles:                  roles,
+		RoleScope:              roleScope,
+		TokenType:              TokenTypeAccess,
+		Scope:                  scope,
+		FamilyID:               familyID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Audience:  jwt.ClaimStrings{TenantTokenAudience},
 			ExpiresAt: jwt.NewNumericDate(time.Unix(td.ATExpires, 0)),
@@ -94,15 +114,16 @@ func GenerateTenantTokensForFamily(userID, email, tenantID, projectID string, ro
 
 	// Refresh Token
 	rtClaims := TenantTokenClaims{
-		UserID:    userID,
-		Email:     email,
-		TenantID:  tenantID,
-		ProjectID: projectID,
-		Roles:     roles,
-		RoleScope: roleScope,
-		TokenType: TokenTypeRefresh,
-		Scope:     scope,
-		FamilyID:  familyID,
+		ManagementAuthEvidence: authEvidence,
+		UserID:                 userID,
+		Email:                  email,
+		TenantID:               tenantID,
+		ProjectID:              projectID,
+		Roles:                  roles,
+		RoleScope:              roleScope,
+		TokenType:              TokenTypeRefresh,
+		Scope:                  scope,
+		FamilyID:               familyID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Audience:  jwt.ClaimStrings{TenantTokenAudience},
 			ExpiresAt: jwt.NewNumericDate(time.Unix(td.RTExpires, 0)),

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/osmansam/autotableGo/models"
@@ -90,7 +91,7 @@ func TestMongoBackedUtilityHelpers(t *testing.T) {
 		)
 		app := fiber.New()
 		app.Get("/", func(c *fiber.Ctx) error {
-			got, pager, err := GetAuditLogs(context.Background(), c)
+			got, pager, err := GetAuditLogs(context.Background(), c, time.Time{})
 			if err != nil || len(got) != 1 || pager == nil || pager.TotalItems != 1 {
 				t.Fatalf("GetAuditLogs() = %#v, %#v, %v", got, pager, err)
 			}
