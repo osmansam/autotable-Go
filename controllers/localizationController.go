@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -110,11 +111,18 @@ func GetRuntimeTranslations(c *fiber.Ctx) error {
 	if locale == project.SourceLocale || !containsLocale(project.EnabledLocales, locale) {
 		return c.JSON(fiber.Map{"data": []runtimeTranslationResource{}})
 	}
-	entries, err := repositories.NewLocalizationRepository().ListTranslations(c.Context(), tenantOID, projectOID, locale)
+	body, err := utils.CachedRuntimeTranslations(c.UserContext(), tenantID, projectID, locale, func(ctx context.Context) ([]byte, error) {
+		entries, err := repositories.NewLocalizationRepository().ListRuntimeTranslations(ctx, tenantOID, projectOID, locale)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(fiber.Map{"data": runtimeTranslationResources(entries)})
+	})
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to load translations"})
 	}
-	return c.JSON(fiber.Map{"data": runtimeTranslationResources(entries)})
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	return c.Send(body)
 }
 
 func SaveRuntimeLocalePreference(c *fiber.Ctx) error {
@@ -238,7 +246,7 @@ func GetEditorTranslations(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to load translations"})
 	}
-	return c.JSON(fiber.Map{"data": entries})
+	return c.JSON(fiber.Map{"data": editableTranslationEntries(entries, editableTranslationResources(c))})
 }
 
 func UpdateRuntimeProjectTranslation(c *fiber.Ctx) error {
@@ -246,7 +254,8 @@ func UpdateRuntimeProjectTranslation(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid project context"})
 	}
-	return updateLocalizationTranslation(c, tenantID, projectID)
+	editable := editableTranslationResources(c)
+	return updateLocalizationTranslation(c, tenantID, projectID, func(entry models.TranslationEntry) bool { return editable[entry.ResourceType] })
 }
 
 type translationGenerationInput struct {
@@ -356,10 +365,10 @@ func UpdateProjectTranslation(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).JSON(responses.GeneralResponse{Status: 400, Message: err.Error()})
 	}
-	return updateLocalizationTranslation(c, tenantID, projectID)
+	return updateLocalizationTranslation(c, tenantID, projectID, func(models.TranslationEntry) bool { return true })
 }
 
-func updateLocalizationTranslation(c *fiber.Ctx, tenantID, projectID primitive.ObjectID) error {
+func updateLocalizationTranslation(c *fiber.Ctx, tenantID, projectID primitive.ObjectID, mayEdit func(models.TranslationEntry) bool) error {
 	locale := c.Params("locale")
 	key, err := decodeTranslationKeyParam(c.Params("key"))
 	if err != nil || key == "" {
@@ -374,7 +383,7 @@ func updateLocalizationTranslation(c *fiber.Ctx, tenantID, projectID primitive.O
 	}
 	repository := repositories.NewLocalizationRepository()
 	entry, err := repository.GetTranslation(c.Context(), tenantID, projectID, locale, key)
-	if err != nil {
+	if err != nil || !mayEdit(*entry) {
 		return c.Status(404).JSON(responses.GeneralResponse{Status: 404, Message: "Translation not found"})
 	}
 	var input struct {

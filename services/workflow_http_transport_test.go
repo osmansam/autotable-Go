@@ -106,12 +106,10 @@ func TestWorkflowHTTPTransportRejectsUnsafeDialTargets(t *testing.T) {
 
 func TestWorkflowHTTPTransportBoundsPreflightByStepTimeout(t *testing.T) {
 	t.Setenv("WORKFLOW_CALL_API_ALLOWED_DOMAINS", "")
-	original := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	useTestDNSDial(t, func(ctx context.Context, _, _ string) (net.Conn, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
-	}}
-	t.Cleanup(func() { net.DefaultResolver = original })
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	start := time.Now()
@@ -227,9 +225,7 @@ func TestWorkflowHTTPTransportRejectsRebindingAfterPreflight(t *testing.T) {
 		}
 		return [4]byte{127, 0, 0, 1}
 	})
-	originalResolver := net.DefaultResolver
-	net.DefaultResolver = resolver
-	t.Cleanup(func() { net.DefaultResolver = originalResolver })
+	useTestDNSDial(t, resolver.Dial)
 	var reachedPrivate atomic.Bool
 	oldTransport := &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 		host, _, err := net.SplitHostPort(addr)
