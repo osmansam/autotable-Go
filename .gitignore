@@ -26,3 +26,6 @@ __pycache__/
 build/
 
 /temp_*.go
+
+# Private staging keys, environments and local provider state
+.staging/

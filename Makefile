@@ -15,7 +15,7 @@ check: lint coverage test-tooling vuln
 lint: $(STATICCHECK) tidy-check
 	$(GO) vet ./...
 	@mkdir -p build
-	PATH="$$(GOTOOLCHAIN=go1.26.11 $(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local STATICCHECK_CACHE="$(CURDIR)/build/staticcheck-cache" $(PYTHON) scripts/quality_gate.py staticcheck --binary "$(STATICCHECK)" --report build/staticcheck.json
+	PATH="$$(GOTOOLCHAIN=go1.26.12 $(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local STATICCHECK_CACHE="$(CURDIR)/build/staticcheck-cache" $(PYTHON) scripts/quality_gate.py staticcheck --binary "$(STATICCHECK)" --report build/staticcheck.json
 
 tidy-check:
 	$(GO) mod tidy -diff
@@ -45,17 +45,17 @@ secrets:
 	$(GO) run ./cmd/autotable-secrets
 
 vuln: $(GOVULNCHECK)
-	PATH="$$(GOTOOLCHAIN=go1.26.11 $(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(GOVULNCHECK)" ./...
-	PATH="$$(GOTOOLCHAIN=go1.26.11 $(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(GOVULNCHECK)" -scan=module
+	PATH="$$(GOTOOLCHAIN=go1.26.12 $(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(GOVULNCHECK)" ./...
+	PATH="$$(GOTOOLCHAIN=go1.26.12 $(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(GOVULNCHECK)" -scan=module
 
 $(STATICCHECK):
 	@mkdir -p .tools/bin
-	GOTOOLCHAIN=go1.26.11 GOBIN="$(CURDIR)/.tools/bin" $(GO) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+	GOTOOLCHAIN=go1.26.12 GOBIN="$(CURDIR)/.tools/bin" $(GO) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
 	mv .tools/bin/staticcheck "$@"
 
 $(GOVULNCHECK):
 	@mkdir -p .tools/bin
-	GOTOOLCHAIN=go1.26.11 GOBIN="$(CURDIR)/.tools/bin" $(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+	GOTOOLCHAIN=go1.26.12 GOBIN="$(CURDIR)/.tools/bin" $(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	mv .tools/bin/govulncheck "$@"
 
 clean:

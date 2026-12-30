@@ -26,8 +26,21 @@ fi
 
 case "$check_mode" in
   image)
-    docker build --platform linux/amd64 -t "$check_image" .
-    docker run --rm --network none --entrypoint /bin/sh "$check_image" -ec '
+    build_arguments=(-t "$check_image" .)
+    if [[ -n "${AUTOTABLE_CHECK_PLATFORM:-}" ]]; then build_arguments=(--platform "$AUTOTABLE_CHECK_PLATFORM" "${build_arguments[@]}"); fi
+    docker build "${build_arguments[@]}"
+    check_architecture="$(docker image inspect --format '{{.Architecture}}' "$check_image")"
+    docker run --rm --network none --env "AUTOTABLE_EXPECTED_IMAGE_ARCH=$check_architecture" --entrypoint /bin/sh "$check_image" -ec '
+      binary_machine="$(od -An -tu2 -j18 -N2 /app/server | tr -d " \n")"
+      case "$AUTOTABLE_EXPECTED_IMAGE_ARCH" in
+        amd64) expected_machine=62 ;;
+        arm64) expected_machine=183 ;;
+        *) echo "Unverified image architecture: $AUTOTABLE_EXPECTED_IMAGE_ARCH" >&2; exit 1 ;;
+      esac
+      if [ "$binary_machine" != "$expected_machine" ]; then
+        echo "ELF architecture mismatch: image=$AUTOTABLE_EXPECTED_IMAGE_ARCH expected=$expected_machine actual=$binary_machine" >&2
+        exit 1
+      fi
       test "$(id -u)" = "10001"
       test "$(id -g)" = "10001"
       test -w /app/temp

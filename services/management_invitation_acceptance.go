@@ -175,7 +175,7 @@ func (s *InvitationAcceptanceService) Accept(ctx context.Context, input models.A
 		if err != nil {
 			return err
 		}
-		result = models.AcceptedProjectInvitation{User: user, Tenant: tenant, Project: project, AllTenants: tenants, TenantRoles: append([]string{}, tenantMembership.Roles...), Roles: projectMembership.Roles}
+		result = models.AcceptedProjectInvitation{AuthEvidence: input.Proof.MFAEvidence, User: user, Tenant: tenant, Project: project, AllTenants: tenants, TenantRoles: append([]string{}, tenantMembership.Roles...), Roles: projectMembership.Roles}
 		return nil
 	})
 	return result, err

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,12 @@ type workflowNetworkDialer interface {
 // newWorkflowHTTPTransport keeps target resolution inside the dial operation.
 // A validated hostname is never handed to the underlying dialer for resolution.
 func newWorkflowHTTPTransport(resolver workflowIPResolver, dialer workflowNetworkDialer) *http.Transport {
+	return newPinnedPublicHTTPTransport(resolver, dialer, func(host string) bool { return workflowCallAPIRedirectHostAllowed(host, nil) })
+}
+
+// A caller supplies its own hostname policy. Public-address checks and DNS
+// pinning are shared without consulting another feature's environment settings.
+func newPinnedPublicHTTPTransport(resolver workflowIPResolver, dialer workflowNetworkDialer, allowHost func(string) bool) *http.Transport {
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
@@ -41,9 +48,9 @@ func newWorkflowHTTPTransport(resolver workflowIPResolver, dialer workflowNetwor
 			defer cancel()
 			host, port, err := net.SplitHostPort(address)
 			if err != nil {
-				return nil, fmt.Errorf("invalid call_api dial address: %w", err)
+				return nil, fmt.Errorf("invalid outbound dial address: %w", err)
 			}
-			addresses, err := workflowCallAPIAddresses(ctx, host, resolver)
+			addresses, err := pinnedPublicAddresses(ctx, host, resolver, allowHost)
 			if err != nil {
 				return nil, err
 			}
@@ -63,26 +70,30 @@ func newWorkflowHTTPTransport(resolver workflowIPResolver, dialer workflowNetwor
 	}
 }
 
-func workflowCallAPIAddresses(ctx context.Context, host string, resolver workflowIPResolver) ([]net.IPAddr, error) {
+func pinnedPublicAddresses(ctx context.Context, host string, resolver workflowIPResolver, allowHost func(string) bool) ([]net.IPAddr, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !workflowCallAPIRedirectHostAllowed(host, nil) {
-		return nil, fmt.Errorf("call_api url host is not allowed or resolves to a blocked network")
+	normalized := strings.ToLower(strings.TrimSuffix(host, "."))
+	if normalized == "" || normalized == "localhost" || strings.HasSuffix(normalized, ".localhost") || allowHost == nil || !allowHost(host) {
+		return nil, fmt.Errorf("outbound url host is not allowed")
 	}
 	if ip := net.ParseIP(host); ip != nil {
+		if workflowBlockedOutboundIP(ip) {
+			return nil, fmt.Errorf("outbound url resolves to a blocked network")
+		}
 		return []net.IPAddr{{IP: ip}}, nil
 	}
 	addresses, err := resolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve call_api host: %w", err)
+		return nil, fmt.Errorf("failed to resolve outbound host: %w", err)
 	}
 	if len(addresses) == 0 {
-		return nil, fmt.Errorf("call_api host did not resolve")
+		return nil, fmt.Errorf("outbound host did not resolve")
 	}
 	for _, address := range addresses {
 		if address.IP.To16() == nil || workflowBlockedOutboundIP(address.IP) {
-			return nil, fmt.Errorf("call_api url resolves to a blocked network")
+			return nil, fmt.Errorf("outbound url resolves to a blocked network")
 		}
 	}
 	return addresses, nil

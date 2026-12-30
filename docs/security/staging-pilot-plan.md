@@ -1,0 +1,7 @@
+# Staging pilot implementation
+
+Build two separate deliverables: an isolated, production-mode HTTPS browser pilot using disposable data and a local Keycloak realm; and a container staging bundle ready for later hosting review. No hosted account or public DNS is available, and no deployment is authorized by this implementation task.
+
+The browser pilot uses real management routes, Mongo transactions, Secure/HttpOnly cookies, Origin checks, MFA, SSO discovery/token/JWKS verification and the actual panel. Test-only provider transport injection can route the explicitly configured local issuer to a loopback TLS endpoint without weakening production SSRF rules. It must be absent from normal builds. The pilot creates fresh keys, a certificate, test accounts and database names in a private temporary directory, never reads application .env, binds every listener to loopback, and cleans up only owned processes/data.
+
+The staging bundle keeps NODE_ENV=production, accepts an explicit app-config file for staging origins/Redis, uses a separate database and keys, and serves the production panel behind HTTPS. SSO stays disabled until an operator supplies a real provider and hosting addresses. Preparation is reversible and does not run a deployment. Validation includes generated-config isolation/permissions, offline Compose validation, real browser journeys and normal backend/panel checks appropriate to changes.

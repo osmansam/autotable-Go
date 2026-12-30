@@ -89,11 +89,14 @@ func (r *ManagementMembershipRepository) LoadManagementMembership(ctx context.Co
 		return snapshot, err
 	}
 	snapshot.UserActive = !user.ID.IsZero() && user.IsActive
+	snapshot.UserMFAEnabled = user.MFA.Enabled
 	var tenant models.Tenant
 	if err := decodeOptional(r.tenants.FindOne(ctx, filters.tenant), &tenant); err != nil {
 		return snapshot, err
 	}
 	snapshot.TenantActive = !tenant.ID.IsZero() && tenant.IsActive
+	snapshot.TenantSecurityPolicy = tenant.SecurityPolicy
+	snapshot.TenantPlan = tenant.Plan
 	var tenantMembership models.TenantMembership
 	if err := decodeOptional(r.tenantMemberships.FindOne(ctx, filters.tenantMembership), &tenantMembership); err != nil {
 		return snapshot, err

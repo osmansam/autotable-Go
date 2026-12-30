@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 
 # ---------- build stage ----------
-FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /app
 
@@ -17,7 +20,7 @@ COPY . .
 # Reuse caches without writing them into a new intermediate image layer per build.
 RUN --mount=type=cache,id=autotable-go-mod,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,id=autotable-go-build,target=/root/.cache/go-build,sharing=locked \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -ldflags="-w -s" -o server .
 
 # ---------- runtime stage ----------

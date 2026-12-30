@@ -41,6 +41,10 @@ func AuditRoutes(baseUrl string, app *fiber.App) {
 	auditGroup.Get("/", middlewares.SearchRateLimit(), controllers.GetAuditLogs)
 
 	adminBase := "/" + strings.TrimPrefix(adminAuditBaseURL(baseUrl), "/")
+	historyPath := adminBase + "/records/:schemaName/:documentId"
+	app.Get(historyPath, strictManagementRouteHandlers("GET", historyPath,
+		middlewares.SearchRateLimit(), controllers.GetRecordHistory,
+	)...)
 	app.Get(adminBase+"/config", strictManagementRouteHandlers("GET", adminBase+"/config", controllers.GetAuditLogsConfig)...)
 	app.Patch(adminBase+"/config", strictManagementRouteHandlers("PATCH", adminBase+"/config",
 		middlewares.DefaultBodySizeLimit(),

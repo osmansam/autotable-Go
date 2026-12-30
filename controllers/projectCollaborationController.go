@@ -70,6 +70,8 @@ func collaborationContext(c *fiber.Ctx) (models.CollaborationAuthority, models.M
 func collaborationError(c *fiber.Ctx, err error) error {
 	status, code, message := 503, "collaboration_unavailable", "Collaboration is temporarily unavailable"
 	switch {
+	case errors.Is(err, services.ErrTenantMFAEnrollmentRequired):
+		return tenantSecurityError(c, err)
 	case errors.Is(err, services.ErrManagementForbidden), errors.Is(err, repositories.ErrCollaborationInactive):
 		status, code, message = 403, "collaboration_forbidden", "Collaboration permission denied"
 	case errors.Is(err, mongo.ErrNoDocuments):

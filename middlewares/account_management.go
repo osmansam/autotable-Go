@@ -98,6 +98,9 @@ func requireAccountManagement(c *fiber.Ctx, tenantID, projectID string, permissi
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Management token does not match requested project"})
 	}
 	err := authorizer.Authorize(c.UserContext(), services.ManagementAuthorizationSubject{UserID: principal.UserID, TenantID: principal.TenantID, TokenRoles: principal.TokenRoles}, services.ManagementAuthorizationTarget{TenantID: tenantID, ProjectID: projectID}, permission)
+	if errors.Is(err, services.ErrTenantMFAEnrollmentRequired) {
+		return respondMFAEnrollmentRequired(c)
+	}
 	if errors.Is(err, services.ErrManagementAuthorizationUnavailable) {
 		return c.SendStatus(fiber.StatusServiceUnavailable)
 	}

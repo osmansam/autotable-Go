@@ -22,6 +22,7 @@ type AuthSessionStore interface {
 }
 
 type AuthSessionStart struct {
+	models.ManagementAuthEvidence
 	Identity       string
 	FamilyID       string
 	RefreshTokenID string
@@ -44,16 +45,17 @@ func NewAuthSessionService(store AuthSessionStore) *AuthSessionService {
 func (s *AuthSessionService) Start(ctx context.Context, input AuthSessionStart) error {
 	now := s.now()
 	return s.store.Create(ctx, models.AuthSession{
-		Identity:       input.Identity,
-		FamilyID:       input.FamilyID,
-		CurrentJTIHash: hashTokenIdentifier(input.RefreshTokenID),
-		Scope:          input.Scope,
-		UserID:         input.UserID,
-		TenantID:       input.TenantID,
-		ProjectID:      input.ProjectID,
-		ExpiresAt:      input.ExpiresAt,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		ManagementAuthEvidence: input.ManagementAuthEvidence,
+		Identity:               input.Identity,
+		FamilyID:               input.FamilyID,
+		CurrentJTIHash:         hashTokenIdentifier(input.RefreshTokenID),
+		Scope:                  input.Scope,
+		UserID:                 input.UserID,
+		TenantID:               input.TenantID,
+		ProjectID:              input.ProjectID,
+		ExpiresAt:              input.ExpiresAt,
+		CreatedAt:              now,
+		UpdatedAt:              now,
 	})
 }
 

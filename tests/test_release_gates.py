@@ -22,6 +22,7 @@ args=sys.argv[1:]
 with open(os.environ['DOCKER_TEST_LOG'],'a') as out: out.write(json.dumps(args)+'\\n')
 if args[0]=='info': sys.exit(int(os.environ.get('DOCKER_TEST_UNAVAILABLE','0')))
 if args[0]=='build': sys.exit(int(os.environ.get('DOCKER_TEST_BUILD_FAILURE','0')))
+if args[:2]==['image','inspect']: print(os.environ.get('DOCKER_TEST_ARCH','arm64')); sys.exit(0)
 if args[0]=='save': Path(args[args.index('--output')+1]).write_bytes(b'fixture archive')
 if args[0]=='run':
  if any('aquasec/trivy:' in arg for arg in args) and os.environ.get('DOCKER_TEST_OS_REPORT'):
@@ -111,6 +112,7 @@ if args[0]=='run':
     def test_actual_probe_shell_fails_each_mandatory_predicate(self):
         prefix = r"""
 id() { if [ "$1" = "-u" ]; then printf '%s\n' "${PROBE_UID:-10001}"; else printf '%s\n' "${PROBE_GID:-10001}"; fi; }
+od() { printf '%s\n' "${PROBE_MACHINE:-183}"; }
 test() {
  if [ "$*" = "${PROBE_FAIL:-__none__}" ]; then return 1; fi
  case "$1" in -w|-x|-r|'!') return 0;; esac
@@ -121,14 +123,25 @@ touch() { :; }
         for name in ("uploads","logs"):(self.root/name).mkdir()
         for mode in ("image","mounts"):
             _,calls=self.run_gate(mode,STAGING_TEMP_DIR=str(self.root/"uploads"),STAGING_LOG_DIR=str(self.root/"logs"))
-            body=next(call[-1] for call in reversed(calls) if call[0]=="run")
+            invocation=next(call for call in reversed(calls) if call[0]=="run")
+            body=invocation[-1]
+            runtime_env=dict(os.environ)
+            for index,argument in enumerate(invocation[:-1]):
+                if argument=="--env":
+                    key,value=invocation[index+1].split("=",1)
+                    runtime_env[key]=value
             predicates=["-w /app/temp","-x /app/temp","-w /app/logs","-x /app/logs"]
             if mode=="image":predicates += ["-x /app/server","! -w /app/server","-r /app/configs/production.json","! -w /app/configs/production.json"]
-            good=subprocess.run(["/bin/sh","-ec",prefix+body],capture_output=True,text=True)
+            good=subprocess.run(["/bin/sh","-ec",prefix+body],env=runtime_env,capture_output=True,text=True)
             self.assertEqual(good.returncode,0,good.stderr)
-            for settings in [{"PROBE_FAIL":value} for value in predicates]+[{"PROBE_UID":"10002"},{"PROBE_GID":"10002"}]:
+            rejected=[{"PROBE_FAIL":value} for value in predicates]+[{"PROBE_UID":"10002"},{"PROBE_GID":"10002"}]
+            if mode=="image":
+                rejected += [{"PROBE_MACHINE":"62"},{"AUTOTABLE_EXPECTED_IMAGE_ARCH":"mips"}]
+                compatible=subprocess.run(["/bin/sh","-ec",prefix+body],env=dict(runtime_env,AUTOTABLE_EXPECTED_IMAGE_ARCH="amd64",PROBE_MACHINE="62"),capture_output=True,text=True)
+                self.assertEqual(compatible.returncode,0,compatible.stderr)
+            for settings in rejected:
                 with self.subTest(mode=mode,settings=settings):
-                    result=subprocess.run(["/bin/sh","-ec",prefix+body],env=dict(os.environ,**settings),capture_output=True,text=True)
+                    result=subprocess.run(["/bin/sh","-ec",prefix+body],env=dict(runtime_env,**settings),capture_output=True,text=True)
                     self.assertNotEqual(result.returncode,0,"actual probe ignored a failed prerequisite")
 
     def test_success_without_fresh_os_report_fails_closed(self):

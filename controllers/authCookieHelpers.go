@@ -77,8 +77,9 @@ func startTenantAuthSession(ctx context.Context, tokens *utils.TenantTokenDetail
 	}
 	return services.NewAuthSessionService(repositories.NewAuthSessionRepository()).Start(ctx, services.AuthSessionStart{
 		FamilyID: claims.FamilyID, RefreshTokenID: claims.ID, Scope: claims.Scope,
-		Identity: "management",
-		UserID:   claims.UserID, TenantID: claims.TenantID, ProjectID: claims.ProjectID,
+		Identity:               "management",
+		ManagementAuthEvidence: claims.ManagementAuthEvidence,
+		UserID:                 claims.UserID, TenantID: claims.TenantID, ProjectID: claims.ProjectID,
 		ExpiresAt: time.Unix(tokens.RTExpires, 0),
 	})
 }
@@ -111,7 +112,7 @@ func rotateTenantCookieSession(c *fiber.Ctx, ctx context.Context) (*utils.Tenant
 	if err != nil {
 		return nil, nil, err
 	}
-	tokens, err := utils.GenerateTenantTokensForFamily(claims.UserID, claims.Email, claims.TenantID, "", roles, string(models.RoleScopeTenant), claims.FamilyID)
+	tokens, err := utils.GenerateTenantTokensForFamily(claims.UserID, claims.Email, claims.TenantID, "", roles, string(models.RoleScopeTenant), claims.FamilyID, claims.ManagementAuthEvidence)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -154,7 +155,7 @@ func rotateManagementProjectCookieSession(c *fiber.Ctx, ctx context.Context) (*u
 	if err != nil {
 		return nil, nil, err
 	}
-	tokens, err := utils.GenerateTenantTokensForFamily(claims.UserID, claims.Email, tenantID, projectID, roles, string(models.RoleScopeProject), claims.FamilyID)
+	tokens, err := utils.GenerateTenantTokensForFamily(claims.UserID, claims.Email, tenantID, projectID, roles, string(models.RoleScopeProject), claims.FamilyID, claims.ManagementAuthEvidence)
 	if err != nil {
 		return nil, nil, err
 	}

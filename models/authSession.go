@@ -11,6 +11,7 @@ const (
 )
 
 type AuthSession struct {
+	ManagementAuthEvidence   `bson:",inline"`
 	ProjectMembershipVersion int64  `bson:"projectMembershipVersion" json:"-"`
 	Identity                 string `bson:"identity,omitempty" json:"-"`
 	// SessionKey is present only on sessions issued under the unique-family protocol.

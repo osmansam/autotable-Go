@@ -137,6 +137,10 @@ func ensureAuditLogIndexesForCollection(ctx context.Context, collection *mongo.C
 				SetSparse(true).
 				SetBackground(true),
 		},
+		{
+			Keys:    bson.D{{Key: "tenantId", Value: 1}, {Key: "projectId", Value: 1}, {Key: "schemaName", Value: 1}, {Key: "documentIds", Value: 1}, {Key: "timestamp", Value: -1}, {Key: "_id", Value: -1}},
+			Options: options.Index().SetName("idx_audit_record_history"),
+		},
 	})
 	if err != nil && !isIndexExistsError(err) {
 		auditLogIndexCollections.Delete(indexKey)
@@ -460,13 +464,33 @@ func BuildAuditLogFilter(c *fiber.Ctx) (bson.M, error) {
 	return filter, nil
 }
 
+// limitAuditLogsSince hides events before since. A later startDate still wins;
+// an earlier one cannot reach past the limit.
+func limitAuditLogsSince(filter bson.M, since time.Time) {
+	if since.IsZero() {
+		return
+	}
+	limit := primitive.NewDateTimeFromTime(since)
+	dates, ok := filter["timestamp"].(bson.M)
+	if !ok {
+		dates = bson.M{}
+		filter["timestamp"] = dates
+	}
+	if start, ok := dates["$gte"].(primitive.DateTime); !ok || start < limit {
+		dates["$gte"] = limit
+	}
+}
+
 // GetAuditLogs retrieves audit logs with pagination, filtering, and sorting.
-func GetAuditLogs(ctx context.Context, c *fiber.Ctx) ([]bson.M, *Pager, error) {
+// Events before since are never returned or counted.
+func GetAuditLogs(ctx context.Context, c *fiber.Ctx, since time.Time) ([]bson.M, *Pager, error) {
 	// Build filter from query parameters
 	filter, err := BuildAuditLogFilter(c)
 	if err != nil {
 		return nil, nil, err
 	}
+
+	limitAuditLogsSince(filter, since)
 
 	// Parse pagination
 	pager, err := ParsePager(c)

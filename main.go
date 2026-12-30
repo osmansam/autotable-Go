@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/osmansam/autotableGo/internal/panicguard"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -45,6 +46,24 @@ func main() {
 		}
 	}
 	portNumber := ":" + os.Getenv("PORT_NUMBER")
+	ssoSettings := services.SSOSettingsFromEnvironment()
+	if ssoSettings.EncryptionKey != "" || ssoSettings.CallbackURL != "" || ssoSettings.PanelURL != "" || len(ssoSettings.AllowedHosts) > 0 {
+		if ssoSettings.Validate() != nil {
+			log.Fatal("Incomplete or invalid MANAGEMENT_SSO configuration; see docs/security/tenant-sso.md")
+		}
+		panelURL, _ := url.Parse(ssoSettings.PanelURL)
+		if !middlewares.IsTrustedOrigin(panelURL.Scheme+"://"+panelURL.Host, appConfig.CorsWhitelist) {
+			log.Fatal("SSO panel origin must be included in the configured CORS whitelist")
+		}
+		if ssoSettings.EncryptionKey == os.Getenv("MANAGEMENT_MFA_ENCRYPTION_KEY") {
+			log.Fatal("Management SSO and MFA require independent encryption keys")
+		}
+	}
+	if key := os.Getenv("MANAGEMENT_MFA_ENCRYPTION_KEY"); key != "" {
+		if err := utils.ValidateMFAEncryptionKey(key); err != nil {
+			log.Fatal("Invalid MANAGEMENT_MFA_ENCRYPTION_KEY: expected an independent base64-encoded 32-byte key")
+		}
+	}
 	if key := os.Getenv("EXTERNAL_API_CREDENTIAL_KEY"); key != "" {
 		if err := utils.ValidateExternalAPIEncryptionKey(key); err != nil {
 			log.Fatalf("Invalid EXTERNAL_API_CREDENTIAL_KEY: %v", err)
@@ -140,6 +159,16 @@ func main() {
 	}
 	cancelProjectIndexes()
 	indexCtx, cancelIndexes := context.WithTimeout(appCtx, 30*time.Second)
+	if ssoSettings.EncryptionKey != "" {
+		if err := repositories.EnsureManagementSSOIndexes(indexCtx, configs.GetCollection("users").Database()); err != nil {
+			cancelIndexes()
+			log.Fatal("Management SSO indexes could not be initialized")
+		}
+	}
+	if err := repositories.EnsureTenantSecurityIndexes(indexCtx, configs.GetCollection("tenants").Database()); err != nil {
+		cancelIndexes()
+		log.Fatal("Tenant security history indexes could not be initialized")
+	}
 	if err := repositories.NewAuthSessionRepository().EnsureIndexes(indexCtx); err != nil {
 		cancelIndexes()
 		log.Fatalf("Auth session indexes could not be initialized: %v", err)

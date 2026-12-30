@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/osmansam/autotableGo/configs"
@@ -81,10 +82,10 @@ func (s *InvitationIdentityService) proofForContinuation(ctx context.Context, c 
 		}
 		return models.InvitationIdentityProof{}, nil, nil, err
 	}
-	if !account.IsActive || account.AccountVersion != c.AccountVersion || account.NormalizedEmail != invite.NormalizedEmail {
+	if !account.IsActive || account.AccountVersion != c.AccountVersion || account.NormalizedEmail != invite.NormalizedEmail || account.MFA.Version != c.MFAEvidence.MFAVersion || (account.MFA.Enabled && !c.MFAEvidence.MFAVerified) {
 		return models.InvitationIdentityProof{}, nil, nil, ErrInvitationOwnership
 	}
-	proof := models.InvitationIdentityProof{ContinuationID: c.ID, UserID: account.ID.Hex(), NormalizedEmail: account.NormalizedEmail, AccountVersion: account.AccountVersion, AuthenticatedAt: c.AuthenticatedAt, ExpiresAt: c.ProofExpiresAt, ContinuationExpiresAt: c.ExpiresAt, EmailVerified: account.EmailVerifiedAt != nil}
+	proof := models.InvitationIdentityProof{MFAEvidence: c.MFAEvidence, ContinuationID: c.ID, UserID: account.ID.Hex(), NormalizedEmail: account.NormalizedEmail, AccountVersion: account.AccountVersion, AuthenticatedAt: c.AuthenticatedAt, ExpiresAt: c.ProofExpiresAt, ContinuationExpiresAt: c.ExpiresAt, EmailVerified: account.EmailVerifiedAt != nil}
 	return proof, invite, account, nil
 }
 func (s *InvitationIdentityService) ProofForHandle(ctx context.Context, handle string) (models.InvitationIdentityProof, error) {
@@ -110,12 +111,12 @@ func (s *InvitationIdentityService) validatedProof(ctx context.Context, input mo
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if input.UserID != current.UserID || input.NormalizedEmail != current.NormalizedEmail || input.AccountVersion != current.AccountVersion || !input.AuthenticatedAt.Equal(current.AuthenticatedAt) || !input.ExpiresAt.Equal(current.ExpiresAt) {
+	if input.MFAEvidence != current.MFAEvidence || input.UserID != current.UserID || input.NormalizedEmail != current.NormalizedEmail || input.AccountVersion != current.AccountVersion || !input.AuthenticatedAt.Equal(current.AuthenticatedAt) || !input.ExpiresAt.Equal(current.ExpiresAt) {
 		return nil, nil, nil, ErrInvitationReauthentication
 	}
 	return c, invite, account, nil
 }
-func (s *InvitationIdentityService) Reauthenticate(ctx context.Context, handle, email string, password []byte) (string, models.InvitationIdentityProof, error) {
+func (s *InvitationIdentityService) Reauthenticate(ctx context.Context, handle, email string, password []byte, factor ...string) (string, models.InvitationIdentityProof, error) {
 	continuation, err := s.continuations.GetByHandle(ctx, handle, s.now())
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
@@ -133,6 +134,17 @@ func (s *InvitationIdentityService) Reauthenticate(ctx context.Context, handle, 
 			return "", models.InvitationIdentityProof{}, ErrInvitationOwnership
 		}
 		return "", models.InvitationIdentityProof{}, err
+	}
+	evidence := models.ManagementAuthEvidence{MFAVersion: account.MFA.Version}
+	if account.MFA.Enabled {
+		code := ""
+		if len(factor) > 0 {
+			code = factor[0]
+		}
+		evidence, err = NewManagementMFAService(repositories.NewManagementMFARepository(s.db), os.Getenv("MANAGEMENT_MFA_ENCRYPTION_KEY")).Verify(ctx, account.ID, code)
+		if err != nil {
+			return "", models.InvitationIdentityProof{}, err
+		}
 	}
 	if account.NormalizedEmail != invite.NormalizedEmail {
 		return "", models.InvitationIdentityProof{}, ErrInvitationOwnership
@@ -177,7 +189,7 @@ func (s *InvitationIdentityService) Reauthenticate(ctx context.Context, handle, 
 			}
 			return err
 		}
-		if !live.IsActive || live.AccountVersion != account.AccountVersion || live.NormalizedEmail != invite.NormalizedEmail {
+		if !live.IsActive || live.AccountVersion != account.AccountVersion || live.NormalizedEmail != invite.NormalizedEmail || live.MFA.Version != evidence.MFAVersion || (live.MFA.Enabled && !evidence.MFAVerified) {
 			return ErrInvitationOwnership
 		}
 		now := s.now().UTC().Truncate(time.Millisecond)
@@ -185,14 +197,14 @@ func (s *InvitationIdentityService) Reauthenticate(ctx context.Context, handle, 
 		if current.ExpiresAt.Before(proofExpiry) {
 			proofExpiry = current.ExpiresAt
 		}
-		changed, err := s.db.Collection("management_invitation_continuations").UpdateOne(tx, bson.M{"_id": current.ID, "handleHash": current.HandleHash, "status": "pending"}, bson.M{"$set": bson.M{"handleHash": newHash, "userId": account.ID, "accountVersion": account.AccountVersion, "authenticatedAt": now, "proofExpiresAt": proofExpiry, "updatedAt": now}})
+		changed, err := s.db.Collection("management_invitation_continuations").UpdateOne(tx, bson.M{"_id": current.ID, "handleHash": current.HandleHash, "status": "pending"}, bson.M{"$set": bson.M{"handleHash": newHash, "userId": account.ID, "accountVersion": account.AccountVersion, "mfaEvidence": evidence, "authenticatedAt": now, "proofExpiresAt": proofExpiry, "updatedAt": now}})
 		if err != nil {
 			return err
 		}
 		if changed.MatchedCount != 1 {
 			return ErrInvitationInvalid
 		}
-		result = models.InvitationIdentityProof{ContinuationID: current.ID, UserID: account.ID.Hex(), NormalizedEmail: live.NormalizedEmail, AccountVersion: account.AccountVersion, AuthenticatedAt: now, ExpiresAt: proofExpiry, ContinuationExpiresAt: current.ExpiresAt, EmailVerified: live.EmailVerifiedAt != nil}
+		result = models.InvitationIdentityProof{MFAEvidence: evidence, ContinuationID: current.ID, UserID: account.ID.Hex(), NormalizedEmail: live.NormalizedEmail, AccountVersion: account.AccountVersion, AuthenticatedAt: now, ExpiresAt: proofExpiry, ContinuationExpiresAt: current.ExpiresAt, EmailVerified: live.EmailVerifiedAt != nil}
 		return nil
 	})
 	if err != nil {

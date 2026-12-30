@@ -38,6 +38,8 @@ func TestDomainLegacyWorkflowFencePreventsProviderDispatchAfterRenameOrCopy(t *t
 }
 
 func TestDomainLegacyRawCopiedProviderRequestCannotBypassNativeAuthority(t *testing.T) {
+	// Swap the global resolver before Mongo starts background connections that read it.
+	workflowHTTPAuditUseDNS(t, [4]byte{8, 8, 8, 8})
 	f := testmongo.New(t)
 	r := repositories.NewProjectDomainRepository(f.DB)
 	previous := repositories.ConfiguredDomainAuthorityRepository()
@@ -47,7 +49,6 @@ func TestDomainLegacyRawCopiedProviderRequestCannotBypassNativeAuthority(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	workflowHTTPAuditUseDNS(t, [4]byte{8, 8, 8, 8})
 	calls := 0
 	service := workflowHTTPAuditUseTransport(t, workflowHTTPAuditTransport(func(req *http.Request) (*http.Response, error) {
 		calls++

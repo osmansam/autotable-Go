@@ -9,7 +9,10 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/osmansam/autotableGo/models"
 	"github.com/osmansam/autotableGo/responses"
+	"github.com/osmansam/autotableGo/services"
 	"github.com/osmansam/autotableGo/utils"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // GetAuditLogs retrieves audit logs with query filters, sorting, and pagination.
@@ -33,8 +36,25 @@ func GetAuditLogs(c *fiber.Ctx) error {
 
 	log.Printf("Fetching audit logs with filters")
 
-	// Call the utility function to get audit logs
-	results, pager, err := utils.GetAuditLogs(ctx, c)
+	// The list exposes the same before/after values as record history, so it
+	// follows the same plan limit.
+	var results []bson.M
+	var pager *utils.Pager
+	tenantID, _, err := utils.GetTenantAndProjectContext(c)
+	if err == nil {
+		_, err = primitive.ObjectIDFromHex(tenantID)
+	}
+	if err == nil {
+		tenant, loadErr := services.LoadActiveTenant(ctx, collaborationDatabase(), tenantID)
+		if loadErr != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(responses.GeneralResponse{Status: http.StatusServiceUnavailable, Message: "Audit logs are temporarily unavailable"})
+		}
+		plan := models.PlanFor(tenant.Plan)
+		if plan.HistoryDays == 0 {
+			return planUpgradeRequired(c)
+		}
+		results, pager, err = utils.GetAuditLogs(ctx, c, historySince(plan))
+	}
 	if err != nil {
 		log.Printf("Error fetching audit logs: %v", err)
 		return c.Status(http.StatusBadRequest).JSON(responses.GeneralResponse{
@@ -69,9 +89,15 @@ func GetAuditLogsConfig(c *fiber.Ctx) error {
 	tenantID, _ := c.Locals("tenantID").(string)
 	projectID, _ := c.Locals("projectID").(string)
 	authorizeRoleNames := []string{}
+	includedInPlan := true
 	if tenantID != "" && projectID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		tenant, err := services.LoadActiveTenant(ctx, collaborationDatabase(), tenantID)
+		if err != nil {
+			return utils.SendErrorResponse(c, err, "Error fetching audit logs config.")
+		}
+		includedInPlan = models.PlanFor(tenant.Plan).HistoryDays > 0
 		expandedRoles := utils.ExpandRoleIdentifiers(ctx, tenantID, projectID, config.AuthorizeRole)
 		for _, role := range expandedRoles {
 			if !containsString(config.AuthorizeRole, role) {
@@ -83,6 +109,8 @@ func GetAuditLogsConfig(c *fiber.Ctx) error {
 		"isAuthorized":       config.IsAuthorized,
 		"authorizeRole":      config.AuthorizeRole,
 		"authorizeRoleNames": authorizeRoleNames,
+		// Apps hide their audit page when the workspace plan excludes it.
+		"includedInPlan": includedInPlan,
 	})
 }
 

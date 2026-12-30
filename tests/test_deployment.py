@@ -27,6 +27,8 @@ class DeploymentEnvironmentTests(unittest.TestCase):
             "OZMISHOW_RATE_LIMIT_PREVIOUS_SECRET": previous_secret,
         }
         secrets.update({key: "" for key in (
+            "MANAGEMENT_MFA_ENCRYPTION_KEY", "MANAGEMENT_SSO_ENCRYPTION_KEY",
+            "MANAGEMENT_SSO_CALLBACK_URL", "MANAGEMENT_SSO_PANEL_URL", "MANAGEMENT_SSO_ALLOWED_HOSTS",
             "COLLABORATION_MEMBERS_ENABLED", "COLLABORATION_INVITATIONS_ENABLED", "COLLABORATION_RECOVERY_ENABLED",
             "INVITATION_SMTP_HOST", "INVITATION_SMTP_PORT", "INVITATION_SMTP_TLS_MODE", "INVITATION_SMTP_FROM",
             "INVITATION_SMTP_USERNAME", "INVITATION_SMTP_PASSWORD", "INVITATION_PANEL_URL",
@@ -213,6 +215,20 @@ class DeploymentEnvironmentTests(unittest.TestCase):
                 settings = self.native_hosting_settings(); settings[key] = json.dumps(rows)
                 result, _ = self.render_environment("key", domains=settings)
                 self.assertNotEqual(result.returncode, 0)
+
+
+    def test_management_security_settings_reach_deployed_environment(self):
+        values = {
+            "MANAGEMENT_MFA_ENCRYPTION_KEY": "bW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW0=",
+            "MANAGEMENT_SSO_ENCRYPTION_KEY": "c3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3M=",
+            "MANAGEMENT_SSO_CALLBACK_URL": "https://api.example.test/api/v1/tenant/auth/sso/callback",
+            "MANAGEMENT_SSO_PANEL_URL": "https://panel.example.test/auth/sso/callback",
+            "MANAGEMENT_SSO_ALLOWED_HOSTS": "idp.example.test,keys.example.test",
+        }
+        result, content = self.render_environment("synthetic-key", collaboration=values)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for key, value in values.items():
+            self.assertIn(key + "=" + json.dumps(value) + "\n", content)
 
 
 class DeploymentTests(unittest.TestCase):
