@@ -22,16 +22,6 @@ func websiteAIError(c *fiber.Ctx, status int, message string) error {
 	return c.Status(status).JSON(responses.GeneralResponse{Status: status, Message: message})
 }
 
-// RequireWebsiteAdministrator runs after ProjectAuthentication, which has
-// already bound the token to the tenant and project in the URL.
-func RequireWebsiteAdministrator(c *fiber.Ctx) error {
-	role, _ := c.Locals("userRole").(string)
-	if role != "admin" && role != "superAdmin" {
-		return websiteAIError(c, http.StatusForbidden, "Only a project administrator can use the AI website tools")
-	}
-	return c.Next()
-}
-
 func GenerateWebsiteAI(c *fiber.Ctx) error {
 	var request services.WebsiteAIRequest
 	if err := json.Unmarshal(c.Body(), &request); err != nil {
