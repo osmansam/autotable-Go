@@ -18,6 +18,14 @@ import (
 	"time"
 )
 
+var (
+	ErrSMTPConnection     = errors.New("SMTP connection failed")
+	ErrSMTPAuthentication = errors.New("SMTP authentication failed")
+	ErrSMTPSender         = errors.New("SMTP sender rejected")
+	ErrSMTPRecipient      = errors.New("SMTP recipient rejected")
+	ErrSMTPMessage        = errors.New("SMTP send rejected")
+)
+
 type SMTPInvitationTransport struct {
 	config    configs.InvitationMailConfig
 	tlsConfig *tls.Config
@@ -48,7 +56,7 @@ func (s *SMTPInvitationTransport) Send(ctx context.Context, message models.Invit
 		connection, err = dialer.DialContext(ctx, "tcp", address)
 	}
 	if err != nil {
-		return errors.New("SMTP connection failed")
+		return ErrSMTPConnection
 	}
 	defer connection.Close()
 	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
@@ -73,14 +81,14 @@ func (s *SMTPInvitationTransport) Send(ctx context.Context, message models.Invit
 	}
 	if cfg.Username != "" {
 		if err := client.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
-			return errors.New("SMTP authentication failed")
+			return ErrSMTPAuthentication
 		}
 	}
 	if err := client.Mail(from.Address); err != nil {
-		return errors.New("SMTP sender rejected")
+		return ErrSMTPSender
 	}
 	if err := client.Rcpt(to.Address); err != nil {
-		return errors.New("SMTP recipient rejected")
+		return ErrSMTPRecipient
 	}
 	writer, err := client.Data()
 	if err != nil {
@@ -94,13 +102,13 @@ func (s *SMTPInvitationTransport) Send(ctx context.Context, message models.Invit
 	if err := encoded.Close(); err != nil {
 		return err
 	}
-	headers := fmt.Sprintf("From: %s\r\nTo: %s\r\nMessage-ID: <%s>\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", from.String(), to.String(), message.MessageID, mime.QEncoding.Encode("UTF-8", message.Subject))
+	headers := fmt.Sprintf("Date: %s\r\nFrom: %s\r\nTo: %s\r\nMessage-ID: <%s>\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", time.Now().UTC().Format(time.RFC1123Z), from.String(), to.String(), message.MessageID, mime.QEncoding.Encode("UTF-8", message.Subject))
 	if _, err := writer.Write(append([]byte(headers), body.Bytes()...)); err != nil {
 		_ = writer.Close()
 		return errors.New("SMTP send failed")
 	}
 	if err := writer.Close(); err != nil {
-		return errors.New("SMTP send rejected")
+		return ErrSMTPMessage
 	}
 	// DATA's final 250 reply confirms SMTP acceptance. A lost QUIT reply must
 	// not turn an already accepted message into a reported delivery failure.

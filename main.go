@@ -35,12 +35,19 @@ func main() {
 	if err := godotenv.Load(); err != nil {
 		log.Println("Warning: .env file not found, using system environment variables")
 	}
+	if len(os.Args) > 1 && os.Args[1] == testEmailCommand {
+		if err := runTestEmail(context.Background(), os.Args[2:], os.Stdout, sendTestEmail); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := validateStartupSecurityConfiguration(); err != nil {
 		log.Fatalf("Invalid JWT configuration: %v", err)
 	}
 
 	appConfig := configs.GetAppConfig()
-	if features := configs.GetCollaborationConfig(); features.InvitationsEnabled || features.RecoveryEnabled {
+	if features := configs.GetCollaborationConfig(); features.InvitationsEnabled || features.RecoveryEnabled || configs.PasswordResetEnabled() {
 		if _, _, err := services.ValidateInvitationConfiguration(); err != nil {
 			log.Fatal("Invitation configuration is incomplete or invalid")
 		}
@@ -169,6 +176,12 @@ func main() {
 			log.Fatal("Management SSO indexes could not be initialized")
 		}
 	}
+	if configs.PasswordResetEnabled() {
+		if err := repositories.NewManagementPasswordResetRepository(configs.GetCollection("users").Database()).EnsureIndexes(indexCtx); err != nil {
+			cancelIndexes()
+			log.Fatal("Password reset indexes could not be initialized")
+		}
+	}
 	if err := repositories.EnsureTenantSecurityIndexes(indexCtx, configs.GetCollection("tenants").Database()); err != nil {
 		cancelIndexes()
 		log.Fatal("Tenant security history indexes could not be initialized")
@@ -210,6 +223,17 @@ func main() {
 	go panicguard.Essential("StartInvitationDeliveryWorker", func() {
 		services.StartInvitationDeliveryWorker(appCtx, fmt.Sprintf("%s-%d", hostname, os.Getpid()), time.Second)
 	}, stopAfterWorkerPanic)
+
+	if configs.PasswordResetEnabled() {
+		mailConfig, mailKeys, err := services.ValidateInvitationConfiguration()
+		if err != nil {
+			log.Fatal("Password reset mail configuration is incomplete or invalid")
+		}
+		resets := services.NewManagementPasswordResetService(configs.GetCollection("users").Database(), mailConfig, mailKeys)
+		go panicguard.Essential("StartManagementPasswordResetWorker", func() {
+			services.StartManagementPasswordResetWorker(appCtx, resets, services.NewSMTPInvitationTransport(mailConfig), fmt.Sprintf("%s-%d", hostname, os.Getpid()), time.Second)
+		}, stopAfterWorkerPanic)
+	}
 
 	//websocket wiring
 	app.Use("/api/v1/:tenantSlug/:projectSlug/ws", projectWebsocketAuthentication(appConfig))

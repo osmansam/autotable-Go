@@ -43,6 +43,7 @@ def prepare(destination: Path, hostname: str, panel: Path, panel_hostname: str =
         "MANAGEMENT_SSO_ENCRYPTION_KEY": "", "MANAGEMENT_SSO_CALLBACK_URL": "",
         "MANAGEMENT_SSO_PANEL_URL": "", "MANAGEMENT_SSO_ALLOWED_HOSTS": "",
         "COLLABORATION_MEMBERS_ENABLED": "false", "COLLABORATION_INVITATIONS_ENABLED": "false", "COLLABORATION_RECOVERY_ENABLED": "false",
+        "PASSWORD_RESET_ENABLED": "false",
         "AUTOTABLE_CONFIG_FILE": "/run/autotable/staging.json", "FRONTEND_URL": panel_origin, "BACKEND_BASE_URL": origin,
     }
     compose = {

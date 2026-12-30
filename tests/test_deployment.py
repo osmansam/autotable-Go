@@ -30,6 +30,7 @@ class DeploymentEnvironmentTests(unittest.TestCase):
             "MANAGEMENT_MFA_ENCRYPTION_KEY", "MANAGEMENT_SSO_ENCRYPTION_KEY",
             "MANAGEMENT_SSO_CALLBACK_URL", "MANAGEMENT_SSO_PANEL_URL", "MANAGEMENT_SSO_ALLOWED_HOSTS",
             "COLLABORATION_MEMBERS_ENABLED", "COLLABORATION_INVITATIONS_ENABLED", "COLLABORATION_RECOVERY_ENABLED",
+            "PASSWORD_RESET_ENABLED",
             "INVITATION_SMTP_HOST", "INVITATION_SMTP_PORT", "INVITATION_SMTP_TLS_MODE", "INVITATION_SMTP_FROM",
             "INVITATION_SMTP_USERNAME", "INVITATION_SMTP_PASSWORD", "INVITATION_PANEL_URL",
             "INVITATION_DELIVERY_KEYS_JSON", "INVITATION_DELIVERY_ACTIVE_KEY_ID",
@@ -86,7 +87,7 @@ class DeploymentEnvironmentTests(unittest.TestCase):
     def test_collaboration_secrets_reach_the_container_environment_without_shell_expansion(self):
         settings = {
             "COLLABORATION_MEMBERS_ENABLED": "true", "COLLABORATION_INVITATIONS_ENABLED": "true",
-            "COLLABORATION_RECOVERY_ENABLED": "false", "INVITATION_SMTP_HOST": "smtp.example.test",
+            "COLLABORATION_RECOVERY_ENABLED": "false", "PASSWORD_RESET_ENABLED": "true", "INVITATION_SMTP_HOST": "smtp.example.test",
             "INVITATION_SMTP_PORT": "587", "INVITATION_SMTP_TLS_MODE": "starttls",
             "INVITATION_SMTP_FROM": "AutoTable <invite@example.test>", "INVITATION_SMTP_USERNAME": "sender",
             "INVITATION_SMTP_PASSWORD": "synthetic$PASSWORD # 'quoted' \\\" `echo secret` $(echo secret)",
@@ -132,6 +133,7 @@ class DeploymentEnvironmentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in ("MEMBERS", "INVITATIONS", "RECOVERY"):
             self.assertIn(f'COLLABORATION_{name}_ENABLED="false"\n', content)
+        self.assertIn('PASSWORD_RESET_ENABLED="false"\n', content)
 
     def test_collaboration_secret_cannot_inject_environment_lines(self):
         result, _ = self.render_environment("key", collaboration={"INVITATION_SMTP_PASSWORD": "private\nCOLLABORATION_MEMBERS_ENABLED=true"})
