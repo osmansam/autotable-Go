@@ -65,13 +65,17 @@ func main() {
 		}
 	}()
 
-	app := fiber.New(fiber.Config{
+	trustedProxies, err := configs.TrustedProxies()
+	if err != nil {
+		log.Fatalf("Invalid proxy configuration: %v", err)
+	}
+	app := fiber.New(configs.WithTrustedProxies(fiber.Config{
 		BodyLimit:      configs.GetMaxRequestBodySizeLimit(),
 		ReadBufferSize: 32 * 1024,
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			return utils.SendErrorResponse(c, err, "Internal server error")
 		},
-	})
+	}, trustedProxies))
 
 	app.Use(middlewares.SecurityHeaders())
 	app.Use(middlewares.RequestID())

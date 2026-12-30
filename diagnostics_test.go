@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/osmansam/autotableGo/configs"
 	"net/http/httptest"
 	"testing"
 )
@@ -14,7 +15,8 @@ func TestDiagnosticsRequireDedicatedBearerToken(t *testing.T) {
 	for _, token := range []string{"", diagnosticsTestKey} {
 		t.Run(token[:min(4, len(token))], func(t *testing.T) {
 			t.Setenv("OBSERVABILITY_TOKEN", token)
-			app := fiber.New()
+			// Even a trusted peer reporting loopback needs the token.
+			app := fiber.New(configs.WithTrustedProxies(fiber.Config{}, []string{"0.0.0.0"}))
 			configureMetrics(app)
 			configurePprof(app, ":3000")
 			for _, path := range []string{"/metrics", "/METRICS/", "/debug/pprof/", "/debug/pprof/cmdline", "/debug/pprof/goroutine?debug=1"} {

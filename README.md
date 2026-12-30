@@ -56,6 +56,7 @@ Environment variables override `.env` values. `NODE_ENV` selects `configs/<NODE_
 |---|---|
 | `JWT_SECRET`, `TENANT_JWT_SECRET` | Required, independent cryptographically generated keys. Use hex/base64 encoding of 32–128 random bytes. Literal environment strings remain the HMAC keys. |
 | `MONGO_URI_BASE`, `COLLECTION_NAME`, `MONGO_URI_SUFFIX` | Explicit connection/database configuration. URI is their concatenation. An empty suffix gets retryWrites/w=majority defaults; set a replica-set suffix explicitly for local transactions. Do not rely on the missing-config test URI fallback. |
+| `TRUSTED_PROXIES` | Comma-separated IPs/CIDR ranges of the reverse proxies that connect to the API. Only they may report the visitor IP, through `X-Real-IP`; it drives IP rate limits and audit logs. Empty (default) uses the direct peer. See [visitor IP addresses](docs/security/visitor-ip.md). |
 | `PORT_NUMBER`, `NODE_ENV` | Listener port and environment/config/cookie policy. Use production mode only for a deliberately configured environment. |
 | `REDIS_PASSWORD` | Optional environment override of the selected JSON Redis password. Host/port come from JSON, not Redis URL environment variables. |
 | `OBSERVABILITY_TOKEN`, `ENABLE_PPROF` | Optional diagnostics. Use an independent random token; never reuse current/previous service credentials or JWT/encryption keys. |
