@@ -40,6 +40,7 @@ func localizationIndexModels() (translations, preferences, jobs []mongo.IndexMod
 			Options: options.Index().SetUnique(true),
 		},
 		{Keys: bson.D{{Key: "tenantId", Value: 1}, {Key: "projectId", Value: 1}, {Key: "locale", Value: 1}, {Key: "status", Value: 1}, {Key: "isActive", Value: 1}}},
+		{Keys: bson.D{{Key: "tenantId", Value: 1}, {Key: "projectId", Value: 1}, {Key: "resourceId", Value: 1}}},
 	}
 	preferences = []mongo.IndexModel{{
 		Keys:    bson.D{{Key: "userId", Value: 1}, {Key: "tenantId", Value: 1}, {Key: "projectId", Value: 1}},
@@ -319,11 +320,29 @@ func (r *LocalizationRepository) ListRuntimeTranslations(ctx context.Context, te
 }
 
 func (r *LocalizationRepository) ListProjectTranslations(ctx context.Context, tenantID, projectID primitive.ObjectID) ([]models.TranslationEntry, error) {
-	cursor, err := r.translations.Find(
-		ctx,
-		bson.M{"tenantId": tenantID, "projectId": projectID},
-		options.Find().SetSort(bson.D{{Key: "locale", Value: 1}, {Key: "translationKey", Value: 1}}),
-	)
+	return r.ListTranslations(ctx, tenantID, projectID, TranslationFilter{})
+}
+
+// TranslationFilter narrows a project's translations. Empty fields match everything.
+type TranslationFilter struct {
+	Locale       string
+	ResourceType string
+	ResourceIDs  []string
+}
+
+func (r *LocalizationRepository) ListTranslations(ctx context.Context, tenantID, projectID primitive.ObjectID, wanted TranslationFilter) ([]models.TranslationEntry, error) {
+	filter := bson.M{"tenantId": tenantID, "projectId": projectID}
+	if wanted.Locale != "" {
+		filter["locale"] = wanted.Locale
+	}
+	if wanted.ResourceType != "" {
+		filter["resourceType"] = wanted.ResourceType
+	}
+	if len(wanted.ResourceIDs) > 0 {
+		filter["resourceId"] = bson.M{"$in": wanted.ResourceIDs}
+	}
+	cursor, err := r.translations.Find(ctx, filter,
+		options.Find().SetSort(bson.D{{Key: "locale", Value: 1}, {Key: "translationKey", Value: 1}}))
 	if err != nil {
 		return nil, err
 	}

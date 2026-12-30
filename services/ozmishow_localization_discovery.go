@@ -352,6 +352,32 @@ func DiscoverAllProjectStrings(ctx context.Context, tenantID, projectID primitiv
 	return result, errors.Join(fatalIssues...)
 }
 
+// DiscoverOzmishowResourceStrings finds the same strings as DiscoverAllProjectStrings,
+// but only those of one website record. A missing record has none.
+func DiscoverOzmishowResourceStrings(ctx context.Context, tenantID, projectID primitive.ObjectID, sourceLocale, resourceType, resourceID string) ([]models.SourceString, error) {
+	matches := bson.A{bson.M{"id": resourceID}, bson.M{"_id": resourceID}}
+	if objectID, err := primitive.ObjectIDFromHex(resourceID); err == nil {
+		matches = append(matches, bson.M{"_id": objectID})
+	}
+	var records []bson.M
+	collection := localizationDynamicCollection(tenantID.Hex(), projectID.Hex(), resourceType)
+	if err := readLocalizationRecords(ctx, collection, bson.M{"$or": matches}, &records); err != nil {
+		return nil, fmt.Errorf("discover %s: %w", resourceType, err)
+	}
+	found, issues := discoverOzmishowRecords(resourceType, records, sourceLocale)
+	for _, issue := range issues {
+		log.Printf("localization_discovery skipped tenant_id=%s project_id=%s issue=%q", tenantID.Hex(), projectID.Hex(), issue.Error())
+	}
+	sources := make([]models.SourceString, 0, len(found))
+	for _, source := range found {
+		// A record can match by _id while its translations belong to its own id.
+		if source.ResourceID == resourceID {
+			sources = append(sources, source)
+		}
+	}
+	return sources, nil
+}
+
 func HasOzmishowLocalizedContent(ctx context.Context, tenantID, projectID primitive.ObjectID) (bool, error) {
 	for _, resourceType := range ozmishowLocalizationCollections {
 		var records []bson.M
@@ -381,7 +407,11 @@ func HasOzmishowLocalizedContent(ctx context.Context, tenantID, projectID primit
 }
 
 func readLocalizationCollection(ctx context.Context, collection *mongo.Collection, destination interface{}) error {
-	cursor, err := collection.Find(ctx, bson.M{})
+	return readLocalizationRecords(ctx, collection, bson.M{}, destination)
+}
+
+func readLocalizationRecords(ctx context.Context, collection *mongo.Collection, filter bson.M, destination interface{}) error {
+	cursor, err := collection.Find(ctx, filter)
 	if err != nil {
 		if isLocalizationNamespaceNotFound(err) {
 			return nil

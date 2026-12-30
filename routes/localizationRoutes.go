@@ -27,6 +27,7 @@ func registerLocalizationRoutes(app *fiber.App, settingsHandler, translationsHan
 	group.Post("/reconcile",
 		middlewares.ProjectAuthentication,
 		controllers.RequireTranslationEditor,
+		middlewares.DefaultBodySizeLimit(),
 		middlewares.WriteRateLimit(),
 		controllers.ReconcileRuntimeProjectTranslations,
 	)
