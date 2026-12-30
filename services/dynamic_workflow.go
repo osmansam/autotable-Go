@@ -940,7 +940,7 @@ func (s *DynamicService) workflowFindRecords(ctx context.Context, step models.Dy
 	searchFields := workflowFindRecordsSearchFields(step.Config, payload)
 	usesPostPopulationSearch := searchKey != "" && len(searchFields) > 0
 	if searchKey != "" && !usesPostPopulationSearch {
-		orClauses, err := utils.BuildSearchWithReferences(ctx, targetContainer, searchKey)
+		orClauses, err := utils.BuildSearchWithReferences(ctx, payload.TenantID, payload.ProjectID, targetContainer, searchKey, workflowUserRole(payload))
 		if err != nil {
 			return nil, err
 		}
@@ -1219,6 +1219,10 @@ func workflowEquation(step models.DynamicWorkflowStep, payload *workflowExecutio
 		return nil, fmt.Errorf("equation target must be vars or record")
 	}
 
+	var schemas map[string]string
+	if payload.Container != nil {
+		schemas = utils.EquationSchemas(payload.Container.Fields)
+	}
 	for path, rawEquation := range valuesConfig {
 		resolvedEquation := resolveWorkflowTemplates(rawEquation, *payload)
 		equation, ok := resolvedEquation.(string)
@@ -1229,6 +1233,7 @@ func workflowEquation(step models.DynamicWorkflowStep, payload *workflowExecutio
 			TenantID:  payload.TenantID,
 			ProjectID: payload.ProjectID,
 			Data:      workflowEquationData(*payload),
+			Schemas:   schemas,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("error evaluating workflow equation for %s: %w", path, err)

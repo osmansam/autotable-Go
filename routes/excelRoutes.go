@@ -13,4 +13,5 @@ func SetupExcelRoutes(app *fiber.App, baseURL string) {
 	base := "/" + strings.TrimPrefix(baseURL, "/") + "/:tenantSlug/:projectSlug/excel"
 	app.Post(base+"/upload", strictManagementRouteHandlers("POST", base+"/upload", middlewares.GeneralRateLimit(), middlewares.UploadBodySizeLimit(), middlewares.UploadRateLimit(), controllers.UploadExcel)...)
 	app.Post(base+"/upload-multiple", strictManagementRouteHandlers("POST", base+"/upload-multiple", middlewares.GeneralRateLimit(), middlewares.UploadBodySizeLimit(), middlewares.UploadRateLimit(), controllers.UploadMultipleExcel)...)
+	app.Post(base+"/analyze", strictManagementRouteHandlers("POST", base+"/analyze", middlewares.GeneralRateLimit(), middlewares.UploadBodySizeLimit(), middlewares.UploadRateLimit(), controllers.AnalyzeExcelImport)...)
 }

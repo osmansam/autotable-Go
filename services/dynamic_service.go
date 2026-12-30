@@ -1373,7 +1373,7 @@ func (s *DynamicService) SearchDynamicItems(ctx context.Context, input SearchDyn
 		}
 	}
 
-	orClauses, err := utils.BuildSearchWithReferences(ctx, container, input.SearchKey)
+	orClauses, err := utils.BuildSearchWithReferences(ctx, input.TenantID, input.ProjectID, container, input.SearchKey, input.UserRole)
 	if err != nil {
 		return nil, &ServiceError{
 			Status:  http.StatusInternalServerError,
@@ -1454,7 +1454,7 @@ func (s *DynamicService) FilterDynamicItems(ctx context.Context, input FilterDyn
 
 	filter := input.Filter
 	if input.SearchKey != "" {
-		orClauses, err := utils.BuildSearchWithReferences(ctx, container, input.SearchKey)
+		orClauses, err := utils.BuildSearchWithReferences(ctx, input.TenantID, input.ProjectID, container, input.SearchKey, input.UserRole)
 		if err != nil {
 			return nil, &ServiceError{
 				Status:  http.StatusInternalServerError,
@@ -1581,7 +1581,7 @@ func (s *DynamicService) GetAllDynamicItemsWithPagination(ctx context.Context, i
 	filter := input.Filter
 	pager := input.Pager
 	if input.SearchKey != "" {
-		orClauses, err := utils.BuildSearchWithReferences(ctx, container, input.SearchKey)
+		orClauses, err := utils.BuildSearchWithReferences(ctx, input.TenantID, input.ProjectID, container, input.SearchKey, input.UserRole)
 		if err != nil {
 			return nil, &ServiceError{
 				Status:  http.StatusInternalServerError,
@@ -2358,7 +2358,7 @@ func (s *DynamicService) ExportDynamicItems(ctx context.Context, input ExportDyn
 
 	filter := buildExportFilter(container, req.Filters)
 	if req.Search != "" {
-		orClauses, err := utils.BuildSearchWithReferences(ctx, container, req.Search)
+		orClauses, err := utils.BuildSearchWithReferences(ctx, input.TenantID, input.ProjectID, container, req.Search, input.UserRole)
 		if err != nil {
 			return ExportDynamicItemsResult{}, &ServiceError{Status: http.StatusInternalServerError, Message: "Failed to build search filter", Err: err}
 		}
