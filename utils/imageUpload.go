@@ -62,21 +62,8 @@ func init() {
 	}
 }
 
-func UploadToCloudinary(filePath string) (string, error) {
-	ctx := context.Background()
-
-	// Open the file located at filePath
-	file, err := os.Open(filePath)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-
-	// Upload the file to Cloudinary
-	uploadResult, err := cld.Upload.Upload(
-		ctx,
-		file,
-		uploader.UploadParams{})
+func UploadToCloudinary(file io.Reader) (string, error) {
+	uploadResult, err := cld.Upload.Upload(context.Background(), file, uploader.UploadParams{})
 	if err != nil {
 		return "", err
 	}
