@@ -4,9 +4,11 @@ package routes
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -137,5 +139,60 @@ func TestWebsiteEditorsTranslateOnlyRecordsTheyMayEdit(t *testing.T) {
 		if status, content := send(route.method, route.path, "admin", `{"targetLocales":["tr"]}`); status != 404 && status != 405 {
 			t.Fatalf("%s %s = %d: AI translation must stay with project managers: %s", route.method, route.path, status, content)
 		}
+	}
+
+	// Saving one section refreshes that section only, with the same result as a full refresh.
+	blocks := f.DB.Collection(utils.GetProjectCollectionName(tenant.Hex(), project.Hex(), "visualBlocks"))
+	if _, err := blocks.InsertOne(f.Ctx, bson.M{"id": "footer", "localization": bson.M{"en": bson.M{"note": "Bye"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blocks.UpdateOne(f.Ctx, bson.M{"id": "hero"}, bson.M{"$set": bson.M{"localization.en": bson.M{"heading": "Hello again", "text": "New"}}}); err != nil {
+		t.Fatal(err)
+	}
+	rows := func(query string) map[string]string {
+		t.Helper()
+		var result struct {
+			Data []models.TranslationEntry `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(expect(200, "GET", "/editor/translations?locale=tr"+query, "admin", "")), &result); err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]string{}
+		for _, entry := range result.Data {
+			found[entry.ResourceID+"."+entry.PropertyPath] = fmt.Sprintf("%s %s %q %v", entry.Status, entry.SourceText, entry.TranslatedText, entry.IsActive)
+		}
+		return found
+	}
+	const hero = `{"resourceType":"visualBlocks","resourceId":"hero"}`
+	expect(400, "POST", "/reconcile", "admin", `{"resourceType":"visualBlocks"}`)
+	expect(400, "POST", "/reconcile", "admin", `{`)
+	expect(404, "POST", "/reconcile", "designer", `{"resourceType":"sitePages","resourceId":"home"}`)
+	expect(404, "POST", "/reconcile", "admin", `{"resourceType":"users","resourceId":"home"}`)
+	expect(200, "POST", "/reconcile", "designer", hero)
+	want := map[string]string{
+		"hero.heading": `outdated Hello again "Merhaba" true`,
+		"hero.text":    `missing New "" true`,
+	}
+	if got := rows("&resourceId=hero&resourceId=footer"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after refreshing hero: %v", got)
+	}
+	want["home.title"] = `current Welcome "Hoş geldiniz" true`
+	if got := rows(""); !reflect.DeepEqual(got, want) {
+		t.Fatalf("other records changed: %v", got)
+	}
+	expect(200, "POST", "/reconcile", "admin", "")
+	want["footer.note"] = `missing Bye "" true`
+	if got := rows(""); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a full refresh disagrees: %v", got)
+	}
+	if _, err := blocks.DeleteOne(f.Ctx, bson.M{"id": "hero"}); err != nil {
+		t.Fatal(err)
+	}
+	expect(200, "POST", "/reconcile", "admin", hero)
+	if got := rows("&resourceId=hero"); got["hero.heading"] != `outdated Hello again "Merhaba" false` || got["hero.text"] != `missing New "" false` {
+		t.Fatalf("a deleted section keeps its translations active: %v", got)
+	}
+	if got := rows("&resourceId=nothing"); len(got) != 0 {
+		t.Fatalf("unknown record lists %v", got)
 	}
 }

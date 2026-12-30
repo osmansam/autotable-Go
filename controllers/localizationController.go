@@ -204,21 +204,13 @@ func ListProjectTranslations(c *fiber.Ctx) error {
 	return c.JSON(responses.GeneralResponse{Status: 200, Message: "Translations retrieved", Data: entries})
 }
 
-func listEditorTranslations(ctx context.Context, tenantID, projectID primitive.ObjectID, locale string) ([]models.TranslationEntry, error) {
-	entries, err := repositories.NewLocalizationRepository().ListProjectTranslations(ctx, tenantID, projectID)
-	if err != nil {
-		return nil, err
+func listEditorTranslations(ctx context.Context, tenantID, projectID primitive.ObjectID, locale string, resourceIDs ...string) ([]models.TranslationEntry, error) {
+	entries, err := repositories.NewLocalizationRepository().ListTranslations(ctx, tenantID, projectID,
+		repositories.TranslationFilter{Locale: locale, ResourceIDs: resourceIDs})
+	if err == nil && entries == nil {
+		entries = []models.TranslationEntry{}
 	}
-	if locale == "" {
-		return entries, nil
-	}
-	filtered := make([]models.TranslationEntry, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Locale == locale {
-			filtered = append(filtered, entry)
-		}
-	}
-	return filtered, nil
+	return entries, err
 }
 
 func runtimeLocalizationProjectIDs(c *fiber.Ctx) (primitive.ObjectID, primitive.ObjectID, error) {
@@ -242,7 +234,11 @@ func GetEditorTranslations(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid project context"})
 	}
-	entries, err := listEditorTranslations(c.Context(), tenantID, projectID, c.Query("locale"))
+	resourceIDs := []string{}
+	for _, id := range c.Context().QueryArgs().PeekMulti("resourceId") {
+		resourceIDs = append(resourceIDs, string(id))
+	}
+	entries, err := listEditorTranslations(c.Context(), tenantID, projectID, c.Query("locale"), resourceIDs...)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to load translations"})
 	}
@@ -335,7 +331,24 @@ func GetRuntimeTranslationJob(c *fiber.Ctx) error {
 	return getLocalizationJob(c, tenantID, projectID)
 }
 
+// ReconcileRuntimeProjectTranslations refreshes the whole project, or only the
+// website record named in the body.
 func ReconcileRuntimeProjectTranslations(c *fiber.Ctx) error {
+	var only struct {
+		ResourceType string `json:"resourceType"`
+		ResourceID   string `json:"resourceId"`
+	}
+	if len(c.Body()) > 0 {
+		if err := json.Unmarshal(c.Body(), &only); err != nil {
+			return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+		}
+		if (only.ResourceType == "") != (only.ResourceID == "") {
+			return c.Status(400).JSON(fiber.Map{"error": "Both resourceType and resourceId are required"})
+		}
+		if only.ResourceType != "" && !editableTranslationResources(c)[only.ResourceType] {
+			return c.Status(404).JSON(fiber.Map{"error": "Translations are not available to this account"})
+		}
+	}
 	tenantID, projectID, err := runtimeLocalizationProjectIDs(c)
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid project context"})
@@ -344,7 +357,12 @@ func ReconcileRuntimeProjectTranslations(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Project not found"})
 	}
-	summary, err := services.ReconcileProjectTranslations(c.Context(), tenantID, projectID, project.SourceLocale, project.EnabledLocales)
+	var summary models.TranslationReconciliationSummary
+	if only.ResourceType != "" {
+		summary, err = services.ReconcileResourceTranslations(c.Context(), tenantID, projectID, project.SourceLocale, project.EnabledLocales, only.ResourceType, only.ResourceID)
+	} else {
+		summary, err = services.ReconcileProjectTranslations(c.Context(), tenantID, projectID, project.SourceLocale, project.EnabledLocales)
+	}
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Localization reconciliation failed", "data": summary})
 	}

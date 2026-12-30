@@ -116,11 +116,30 @@ func ReconcileProjectTranslations(ctx context.Context, tenantID, projectID primi
 	if err != nil {
 		return models.TranslationReconciliationSummary{Discovered: len(sources), Failed: 1}, err
 	}
-	repository := repositories.NewLocalizationRepository()
-	existing, err := repository.ListProjectTranslations(ctx, tenantID, projectID)
+	existing, err := repositories.NewLocalizationRepository().ListProjectTranslations(ctx, tenantID, projectID)
 	if err != nil {
 		return models.TranslationReconciliationSummary{Discovered: len(sources), Failed: 1}, err
 	}
+	return applyTranslationReconciliation(ctx, tenantID, projectID, sourceLocale, enabledLocales, sources, existing)
+}
+
+// ReconcileResourceTranslations does the work of ReconcileProjectTranslations for one
+// website record, so saving it does not have to read the whole project.
+func ReconcileResourceTranslations(ctx context.Context, tenantID, projectID primitive.ObjectID, sourceLocale string, enabledLocales []string, resourceType, resourceID string) (models.TranslationReconciliationSummary, error) {
+	sources, err := DiscoverOzmishowResourceStrings(ctx, tenantID, projectID, sourceLocale, resourceType, resourceID)
+	if err != nil {
+		return models.TranslationReconciliationSummary{Failed: 1}, err
+	}
+	existing, err := repositories.NewLocalizationRepository().ListTranslations(ctx, tenantID, projectID,
+		repositories.TranslationFilter{ResourceType: resourceType, ResourceIDs: []string{resourceID}})
+	if err != nil {
+		return models.TranslationReconciliationSummary{Discovered: len(sources), Failed: 1}, err
+	}
+	return applyTranslationReconciliation(ctx, tenantID, projectID, sourceLocale, enabledLocales, sources, existing)
+}
+
+func applyTranslationReconciliation(ctx context.Context, tenantID, projectID primitive.ObjectID, sourceLocale string, enabledLocales []string, sources []models.SourceString, existing []models.TranslationEntry) (models.TranslationReconciliationSummary, error) {
+	repository := repositories.NewLocalizationRepository()
 	changes, summary := BuildProjectTranslationReconciliation(tenantID, projectID, sourceLocale, enabledLocales, sources, existing, time.Now().UTC())
 	if len(changes) > 0 {
 		if err := repositories.NewProjectLocalizationRepository().IncrementVersion(ctx, tenantID, projectID); err != nil {
