@@ -52,6 +52,9 @@ services:
       - "4000"
     environment:
       - NODE_ENV=production
+      # Docker's default address pools. Only containers can reach the app because
+      # it publishes no host port; narrow this if that ever changes.
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}
     env_file:
       - .env
     volumes:

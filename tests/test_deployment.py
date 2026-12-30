@@ -216,7 +216,7 @@ class DeploymentEnvironmentTests(unittest.TestCase):
 
 
 class DeploymentTests(unittest.TestCase):
-    def deploy(self, fail_build=False, fail_readiness=False, fail_security=False, previous_has_ready=False, ipv4_only=False, fail_rollback=False, limiter=False, previous_limiter=False, fail_limiter_probe=False, fail_prune=False, cleanup="1", keep_storage=""):
+    def deploy(self, fail_build=False, fail_readiness=False, fail_security=False, previous_has_ready=False, ipv4_only=False, fail_rollback=False, limiter=False, previous_limiter=False, fail_limiter_probe=False, fail_prune=False, stale_ingress=False, fail_ingress_config=False, cleanup="1", keep_storage=""):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".env").write_text("VALUE=old\n" + ("COMPOSE_FILE=docker-compose.yml:docker-compose.ozmishow.yml\n" if previous_limiter else ""))
@@ -224,6 +224,8 @@ class DeploymentTests(unittest.TestCase):
             if previous_has_ready:
                 (root / ".deploy").mkdir()
                 (root / ".deploy/ready-image").write_text("sha256:previous\n")
+            (root / "nginx.conf").write_text("new ingress\n")
+            (root / "mounted.conf").write_text("old ingress\n" if stale_ingress else "new ingress\n")
             binaries = root / "bin"
             binaries.mkdir()
             docker = binaries / "docker"
@@ -234,6 +236,11 @@ args=sys.argv[1:]
 with open(os.environ['MOCK_LOG'],'a') as log: log.write(os.environ.get('AUTOTABLE_IMAGE','')+' '+ ' '.join(args)+'\\n')
 if args[:3]==['compose','config','--services']:
     print('app\\nredis\\nnginx'+('\\nozmishow-redis' if 'docker-compose.ozmishow.yml' in Path('.env').read_text() else ''));sys.exit(0)
+if args[-2:]==['cat','/etc/nginx/nginx.conf']:
+    print(Path('mounted.conf').read_text(),end='');sys.exit(0)
+if args[:2]==['compose','run'] and os.environ.get('FAIL_INGRESS_CONFIG')=='1':sys.exit(1)
+if '--force-recreate' in args and args[-1]=='nginx':
+    Path('mounted.conf').write_text(Path('nginx.conf').read_text())
 if args[:2]==['builder','prune']:
     if os.environ.get('FAIL_PRUNE')=='1':
         print('SYNTHETIC_PRIVATE_CACHE_ERROR',file=sys.stderr);sys.exit(1)
@@ -271,7 +278,7 @@ elif '/container/create-multiple' in url: print('401',end='')
             sleep = binaries / "sleep"
             sleep.write_text("#!/bin/sh\nexit 0\n")
             sleep.chmod(0o755)
-            environment = {**os.environ, "PATH": str(binaries) + os.pathsep + os.environ["PATH"], "AUTOTABLE_RELEASE_TAG": "test-release", "AUTOTABLE_DEPLOY_DIRECTORY": str(root), "MOCK_LOG": str(root / "commands.log"), "FAIL_BUILD": str(int(fail_build)), "FAIL_READINESS": str(int(fail_readiness)), "FAIL_SECURITY":str(int(fail_security)), "PREVIOUS_HAS_READY":str(int(previous_has_ready)), "IPV4_ONLY":str(int(ipv4_only)), "FAIL_ROLLBACK":str(int(fail_rollback)), "FAIL_LIMITER_PROBE":str(int(fail_limiter_probe)), "FAIL_PRUNE":str(int(fail_prune)), "AUTOTABLE_BUILD_CACHE_CLEANUP":cleanup, "AUTOTABLE_BUILD_CACHE_KEEP_STORAGE":keep_storage}
+            environment = {**os.environ, "PATH": str(binaries) + os.pathsep + os.environ["PATH"], "AUTOTABLE_RELEASE_TAG": "test-release", "AUTOTABLE_DEPLOY_DIRECTORY": str(root), "MOCK_LOG": str(root / "commands.log"), "FAIL_BUILD": str(int(fail_build)), "FAIL_READINESS": str(int(fail_readiness)), "FAIL_SECURITY":str(int(fail_security)), "PREVIOUS_HAS_READY":str(int(previous_has_ready)), "IPV4_ONLY":str(int(ipv4_only)), "FAIL_ROLLBACK":str(int(fail_rollback)), "FAIL_LIMITER_PROBE":str(int(fail_limiter_probe)), "FAIL_PRUNE":str(int(fail_prune)), "FAIL_INGRESS_CONFIG":str(int(fail_ingress_config)), "AUTOTABLE_BUILD_CACHE_CLEANUP":cleanup, "AUTOTABLE_BUILD_CACHE_KEEP_STORAGE":keep_storage}
             result = subprocess.run(["bash", str(ROOT / "scripts/deploy-production.sh")], env=environment, capture_output=True, text=True)
             commands = (root / "commands.log").read_text() if (root / "commands.log").exists() else ""
             diagnostics = {
@@ -281,6 +288,26 @@ elif '/container/create-multiple' in url: print('401',end='')
             cache_log = root / ".deploy/build-cache-cleanup.log"
             result.cache_cleanup = (cache_log.read_text(), stat.S_IMODE(cache_log.stat().st_mode)) if cache_log.exists() else None
             return result, commands, (root / ".env").read_text(), diagnostics
+
+    def test_unchanged_ingress_is_reloaded_without_replacement(self):
+        result, commands, _, _ = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--force-recreate nginx", commands)
+        self.assertIn("nginx nginx -s reload", commands)
+
+    def test_changed_ingress_config_is_checked_then_applied(self):
+        # A reload alone would keep the file that the container first mounted.
+        result, commands, _, _ = self.deploy(stale_ingress=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(commands.count("--force-recreate nginx"), 1)
+        self.assertLess(commands.index("run --rm --no-deps -T nginx nginx -t"), commands.index("--force-recreate nginx"))
+
+    def test_broken_ingress_config_keeps_the_running_ingress(self):
+        result, commands, environment, _ = self.deploy(stale_ingress=True, fail_ingress_config=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("--force-recreate nginx", commands)
+        self.assertIn("sha256:previous compose exec -T nginx nginx -s reload", commands)
+        self.assertEqual(environment, "VALUE=old\n")
 
     def test_success_prunes_only_unused_build_cache_after_release_checks(self):
         result, commands, _, _ = self.deploy()
@@ -420,6 +447,34 @@ elif '/container/create-multiple' in url: print('401',end='')
         self.assertEqual(mode, 0o600)
         self.assertNotIn("SYNTHETIC_PRIVATE_LOG", result.stdout + result.stderr)
 
+
+
+class VisitorAddressTests(unittest.TestCase):
+    CONFIGS = ("nginx.conf", "nginx-init.conf")
+
+    def test_every_proxied_location_overwrites_the_trusted_header(self):
+        for name in self.CONFIGS:
+            locations = [block for block in re.findall(r"location [^{]*\{[^}]*\}", (ROOT / name).read_text()) if "proxy_pass" in block]
+            self.assertTrue(locations)
+            for block in locations:
+                self.assertIn("proxy_set_header X-Real-IP $remote_addr;", block, name)
+
+    def test_only_cloudflare_ranges_may_name_the_visitor(self):
+        import ipaddress
+        ranges = [re.findall(r"set_real_ip_from (\S+);", (ROOT / name).read_text()) for name in self.CONFIGS]
+        self.assertEqual(ranges[0], ranges[1])
+        self.assertTrue(ranges[0])
+        for name in self.CONFIGS:
+            self.assertIn("real_ip_header CF-Connecting-IP;", (ROOT / name).read_text())
+        for value in ranges[0]:
+            network = ipaddress.ip_network(value)
+            self.assertFalse(network.is_private, value)
+            self.assertGreaterEqual(network.prefixlen, 13)
+
+    def test_app_trusts_the_proxy_network_and_is_not_published(self):
+        app = (ROOT / "docker-compose.yml").read_text().split("\n  app:\n", 1)[1].split("\nvolumes:", 1)[0]
+        self.assertIn("TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}", app)
+        self.assertNotIn("ports:", app)
 
 
 class RuntimeSecretPreservationTests(unittest.TestCase):

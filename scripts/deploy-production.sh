@@ -32,6 +32,17 @@ wait_ready() {
 }
 refresh_ingress() {
   docker compose up -d --no-deps nginx
+  # rsync replaces nginx.conf, but a single-file mount keeps serving the old one
+  # and a reload would not see the change. Recreate nginx only when they differ.
+  if ! docker compose exec -T nginx cat /etc/nginx/nginx.conf | cmp -s - nginx.conf; then
+    # Check the new file first: a broken one must not replace a working ingress.
+    docker compose run --rm --no-deps -T nginx nginx -t || {
+      # Keep the old ingress, but let it find the app's new address.
+      docker compose exec -T nginx nginx -s reload
+      return 1
+    }
+    docker compose up -d --no-deps --force-recreate nginx
+  fi
   docker compose exec -T nginx nginx -t
   # Resolve the app's new container IP after every replacement.
   docker compose exec -T nginx nginx -s reload
