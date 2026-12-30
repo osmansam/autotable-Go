@@ -105,7 +105,7 @@ func (p *DynamicRequestParser) ParseCreateItems(c *fiber.Ctx, container *models.
 				}
 
 				for i, file := range files {
-					imageURL, err := p.uploadService.SaveAndUpload(c, file)
+					imageURL, err := p.uploadService.Upload(file)
 					if err != nil {
 						return nil, err
 					}
@@ -152,7 +152,7 @@ func (p *DynamicRequestParser) ParseUpdateItems(c *fiber.Ctx, container *models.
 				}
 
 				for i, file := range files {
-					imageURL, err := p.uploadService.SaveAndUpload(c, file)
+					imageURL, err := p.uploadService.Upload(file)
 					if err != nil {
 						return nil, err
 					}
@@ -289,7 +289,7 @@ func (p *DynamicRequestParser) parseItem(c *fiber.Ctx, container *models.Contain
 
 		for fieldName, formFiles := range form.File {
 			for _, file := range formFiles {
-				imageURL, err := p.uploadService.SaveAndUpload(c, file)
+				imageURL, err := p.uploadService.Upload(file)
 				if err != nil {
 					return nil, err
 				}
