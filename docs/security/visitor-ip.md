@@ -21,7 +21,7 @@ The setting also decides whether `X-Forwarded-Proto` is believed. It does not af
 
 ## Cloudflare ranges
 
-The ranges come from <https://www.cloudflare.com/ips/>. If Cloudflare adds one, visitors using it share Cloudflare's address until both nginx files are updated. Restricting the server's port 80 to these ranges is still recommended.
+The ranges come from <https://www.cloudflare.com/ips/>. If Cloudflare adds one, visitors using it share Cloudflare's address until both nginx files are updated. The DigitalOcean firewall `autotable-cloudflare-only` also lists these ranges, so update it too; until then it blocks those visitors.
 
 ## Check after a deployment
 
