@@ -234,7 +234,7 @@ class DeploymentEnvironmentTests(unittest.TestCase):
 
 
 class DeploymentTests(unittest.TestCase):
-    def deploy(self, fail_build=False, fail_readiness=False, fail_security=False, previous_has_ready=False, ipv4_only=False, fail_rollback=False, limiter=False, previous_limiter=False, fail_limiter_probe=False, fail_prune=False, stale_ingress=False, fail_ingress_config=False, cleanup="1", keep_storage=""):
+    def deploy(self, fail_build=False, fail_readiness=False, fail_security=False, previous_has_ready=False, ipv4_only=False, fail_rollback=False, limiter=False, previous_limiter=False, fail_limiter_probe=False, fail_prune=False, stale_ingress=False, fail_ingress_config=False, cleanup="1", keep_storage="", tls=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".env").write_text("VALUE=old\n" + ("COMPOSE_FILE=docker-compose.yml:docker-compose.ozmishow.yml\n" if previous_limiter else ""))
@@ -243,6 +243,13 @@ class DeploymentTests(unittest.TestCase):
                 (root / ".deploy").mkdir()
                 (root / ".deploy/ready-image").write_text("sha256:previous\n")
             (root / "nginx.conf").write_text("new ingress\n")
+            shutil.copy(ROOT / "nginx-tls.conf", root / "nginx-tls.conf")
+            tls_directory = root / "tls"
+            if tls is not None:
+                tls_directory.mkdir()
+                for name, source in tls.items():
+                    if source is None: (tls_directory / name).write_text("")
+                    else: shutil.copy(source, tls_directory / name)
             (root / "mounted.conf").write_text("old ingress\n" if stale_ingress else "new ingress\n")
             binaries = root / "bin"
             binaries.mkdir()
@@ -288,6 +295,7 @@ if 'wget' in args:
             curl.write_text("""#!/usr/bin/env python3
 import os,sys
 url=sys.argv[-1]
+with open(os.environ['MOCK_LOG'],'a') as log: log.write('curl '+' '.join(sys.argv[1:])+'\\n')
 if '/api/swagger' in url or '/api/schemas' in url: print('200' if os.environ.get('FAIL_SECURITY')=='1' else '404',end='')
 elif '/internal/ozmishow/rate-limit' in url: print('401',end='')
 elif '/container/create-multiple' in url: print('401',end='')
@@ -296,7 +304,7 @@ elif '/container/create-multiple' in url: print('401',end='')
             sleep = binaries / "sleep"
             sleep.write_text("#!/bin/sh\nexit 0\n")
             sleep.chmod(0o755)
-            environment = {**os.environ, "PATH": str(binaries) + os.pathsep + os.environ["PATH"], "AUTOTABLE_RELEASE_TAG": "test-release", "AUTOTABLE_DEPLOY_DIRECTORY": str(root), "MOCK_LOG": str(root / "commands.log"), "FAIL_BUILD": str(int(fail_build)), "FAIL_READINESS": str(int(fail_readiness)), "FAIL_SECURITY":str(int(fail_security)), "PREVIOUS_HAS_READY":str(int(previous_has_ready)), "IPV4_ONLY":str(int(ipv4_only)), "FAIL_ROLLBACK":str(int(fail_rollback)), "FAIL_LIMITER_PROBE":str(int(fail_limiter_probe)), "FAIL_PRUNE":str(int(fail_prune)), "FAIL_INGRESS_CONFIG":str(int(fail_ingress_config)), "AUTOTABLE_BUILD_CACHE_CLEANUP":cleanup, "AUTOTABLE_BUILD_CACHE_KEEP_STORAGE":keep_storage}
+            environment = {**os.environ, "PATH": str(binaries) + os.pathsep + os.environ["PATH"], "AUTOTABLE_RELEASE_TAG": "test-release", "AUTOTABLE_DEPLOY_DIRECTORY": str(root), "AUTOTABLE_TLS_DIRECTORY": str(tls_directory), "MOCK_LOG": str(root / "commands.log"), "FAIL_BUILD": str(int(fail_build)), "FAIL_READINESS": str(int(fail_readiness)), "FAIL_SECURITY":str(int(fail_security)), "PREVIOUS_HAS_READY":str(int(previous_has_ready)), "IPV4_ONLY":str(int(ipv4_only)), "FAIL_ROLLBACK":str(int(fail_rollback)), "FAIL_LIMITER_PROBE":str(int(fail_limiter_probe)), "FAIL_PRUNE":str(int(fail_prune)), "FAIL_INGRESS_CONFIG":str(int(fail_ingress_config)), "AUTOTABLE_BUILD_CACHE_CLEANUP":cleanup, "AUTOTABLE_BUILD_CACHE_KEEP_STORAGE":keep_storage}
             result = subprocess.run(["bash", str(ROOT / "scripts/deploy-production.sh")], env=environment, capture_output=True, text=True)
             commands = (root / "commands.log").read_text() if (root / "commands.log").exists() else ""
             diagnostics = {
@@ -305,7 +313,54 @@ elif '/container/create-multiple' in url: print('401',end='')
             }
             cache_log = root / ".deploy/build-cache-cleanup.log"
             result.cache_cleanup = (cache_log.read_text(), stat.S_IMODE(cache_log.stat().st_mode)) if cache_log.exists() else None
+            result.tls_files = {path.name: stat.S_IMODE(path.stat().st_mode) for path in tls_directory.glob("*")}
             return result, commands, (root / ".env").read_text(), diagnostics
+
+    def certificate(self, directory, name="origin", host="api-production.autoapi.org"):
+        certificate, key = Path(directory) / f"{name}.pem", Path(directory) / f"{name}.key"
+        config = Path(directory) / f"{name}.cnf"
+        config.write_text(f"[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=test\n[ext]\nsubjectAltName=DNS:{host}\n")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", config, "-keyout", key, "-out", certificate], check=True, capture_output=True)
+        return certificate, key
+
+    def test_without_a_certificate_only_http_is_served(self):
+        result, commands, _, _ = self.deploy(tls={"listen.conf": ROOT / "nginx-tls.conf"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.tls_files, {})
+        self.assertNotIn("https://", commands)
+
+    def test_valid_certificate_turns_on_https_and_is_probed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            certificate, key = self.certificate(directory)
+            key.chmod(0o644)
+            result, commands, _, _ = self.deploy(tls={"origin.pem": certificate, "origin.key": key})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("listen.conf", result.tls_files)
+        self.assertEqual(result.tls_files["origin.key"], 0o600)
+        self.assertIn("https://api-production.autoapi.org/ready", commands)
+        self.assertGreater(commands.index("https://"), commands.index("nginx nginx -s reload"))
+
+    def test_bad_certificates_stop_before_anything_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            certificate, key = self.certificate(directory)
+            _, other_key = self.certificate(directory, "other")
+            wrong_host, wrong_key = self.certificate(directory, "wrong", "example.test")
+            cases = (
+                ("missing or empty", {"origin.pem": certificate}),
+                ("missing or empty", {"origin.pem": certificate, "origin.key": None}),
+                ("do not belong together", {"origin.pem": certificate, "origin.key": other_key}),
+                ("does not cover", {"origin.pem": wrong_host, "origin.key": wrong_key}),
+                ("not a readable certificate", {"origin.pem": key, "origin.key": key}),
+                ("not a readable private key", {"origin.pem": certificate, "origin.key": certificate}),
+            )
+            for message, files in cases:
+                with self.subTest(message=message, files=sorted(files)):
+                    result, commands, environment, _ = self.deploy(tls=files)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(commands, "")
+                    self.assertEqual(environment, "VALUE=old\n")
+                    self.assertNotIn("listen.conf", result.tls_files)
 
     def test_unchanged_ingress_is_reloaded_without_replacement(self):
         result, commands, _, _ = self.deploy()

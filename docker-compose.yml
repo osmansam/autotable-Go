@@ -5,8 +5,11 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      # Outside the project: deployments delete unknown files inside it.
+      - ${AUTOTABLE_TLS_DIRECTORY:-../autotable-tls}:/etc/nginx/tls:ro
     depends_on:
       - app
     healthcheck:

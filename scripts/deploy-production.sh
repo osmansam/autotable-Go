@@ -6,6 +6,40 @@ cd "${AUTOTABLE_DEPLOY_DIRECTORY:-$(dirname "$0")/..}"
 : "${AUTOTABLE_RELEASE_TAG:?A unique release tag is required}"
 [[ "$AUTOTABLE_RELEASE_TAG" =~ ^[a-zA-Z0-9._-]+$ ]] || { echo 'Invalid release tag' >&2; exit 1; }
 [[ -f .env.next ]] || { echo 'Missing staged environment' >&2; exit 1; }
+# Turn on HTTPS when the operator has installed a certificate, and refuse a bad
+# one before anything changes. Without a certificate, nginx serves port 80 only.
+export AUTOTABLE_TLS_DIRECTORY="${AUTOTABLE_TLS_DIRECTORY:-../autotable-tls}"
+tls_host=api-production.autoapi.org
+tls_enabled=false
+prepare_tls() {
+  local directory="$AUTOTABLE_TLS_DIRECTORY" certificate key
+  certificate="$directory/origin.pem"
+  key="$directory/origin.key"
+  # Create it here; Docker would create a missing directory as root.
+  mkdir -p "$directory"
+  if [[ ! -e "$certificate" && ! -e "$key" ]]; then
+    rm -f "$directory/listen.conf"
+    return 0
+  fi
+  if [[ ! -s "$certificate" || ! -s "$key" ]]; then
+    echo 'HTTPS needs both origin.pem and origin.key, and one is missing or empty.' >&2; return 1
+  fi
+  chmod 600 "$key" || return 1
+  local certificate_public key_public
+  certificate_public="$(openssl x509 -in "$certificate" -noout -pubkey 2>/dev/null)" ||
+    { echo 'origin.pem is not a readable certificate.' >&2; return 1; }
+  key_public="$(openssl pkey -in "$key" -passin pass: -pubout 2>/dev/null)" ||
+    { echo 'origin.key is not a readable private key.' >&2; return 1; }
+  [[ "$certificate_public" == "$key_public" ]] ||
+    { echo 'origin.pem and origin.key do not belong together.' >&2; return 1; }
+  openssl x509 -in "$certificate" -noout -checkend 0 >/dev/null ||
+    { echo 'origin.pem has expired.' >&2; return 1; }
+  openssl x509 -in "$certificate" -noout -checkhost "$tls_host" | grep -q 'does match' ||
+    { echo "origin.pem does not cover $tls_host." >&2; return 1; }
+  cp nginx-tls.conf "$directory/listen.conf" || return 1
+  tls_enabled=true
+}
+prepare_tls || { echo 'Nothing was deployed; the running release is unchanged.' >&2; exit 1; }
 chmod 600 .env.next
 mkdir -p .deploy
 chmod 700 .deploy
@@ -149,6 +183,11 @@ verify_private_limiter
 refresh_ingress
 base_url="${AUTOTABLE_HEALTH_URL:-http://127.0.0.1}"
 curl --silent --show-error --max-time 5 --retry 3 --retry-delay 1 --retry-connrefused --fail "$base_url/ready"
+if [[ "$tls_enabled" == true ]]; then
+  # Cloudflare checks the certificate's issuer; this only checks that nginx serves it.
+  curl --silent --show-error --max-time 5 --retry 3 --retry-delay 1 --retry-connrefused --fail \
+    --insecure --resolve "$tls_host:443:127.0.0.1" "https://$tls_host/ready"
+fi
 if grep -qx 'ozmishow-redis' <<< "$configured_services"; then
   limiter_status="$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
     --request POST --header 'Content-Type: application/json' --data '{}' \
