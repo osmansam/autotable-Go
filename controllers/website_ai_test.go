@@ -51,7 +51,16 @@ func TestWebsiteAIValidatesRequestsAndHidesProviderErrors(t *testing.T) {
 		calls++
 		return json.RawMessage(`{"title":"Home"}`), failure
 	}
-	t.Cleanup(func() { generateWebsiteContent = previous })
+	counted := 0
+	previousCount := countWebsiteAIRequest
+	countWebsiteAIRequest = func(_ context.Context, tenantID string) error {
+		if tenantID != "tenant" {
+			t.Errorf("counted for %q", tenantID)
+		}
+		counted++
+		return errors.New("counter down")
+	}
+	t.Cleanup(func() { generateWebsiteContent, countWebsiteAIRequest = previous, previousCount })
 	post := func(body string) (int, string) {
 		response, err := websiteAIApp().Test(httptest.NewRequest("POST", "/generate", strings.NewReader(body)))
 		if err != nil {
@@ -61,10 +70,10 @@ func TestWebsiteAIValidatesRequestsAndHidesProviderErrors(t *testing.T) {
 		return response.StatusCode, string(content)
 	}
 	valid := `{"instructions":"Design","input":"A bakery"}`
-	if status, _ := post(`{"input":""}`); status != 400 || calls != 0 {
+	if status, _ := post(`{"input":""}`); status != 400 || calls != 0 || counted != 0 {
 		t.Fatalf("status %d calls %d", status, calls)
 	}
-	if status, body := post(valid); status != 200 || !strings.Contains(body, `{"title":"Home"}`) {
+	if status, body := post(valid); status != 200 || !strings.Contains(body, `{"title":"Home"}`) || counted != 1 {
 		t.Fatalf("%d %s", status, body)
 	}
 	for _, test := range []struct {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/osmansam/autotableGo/internal/testmongo"
 	"github.com/osmansam/autotableGo/models"
@@ -40,5 +41,29 @@ func TestPlanMongoPreviewsThenSavesOneWorkspace(t *testing.T) {
 	}
 	if err := changePlan(f.Ctx, f.DB, "missing", "pro", true, &out); err == nil {
 		t.Fatal("missing workspace accepted")
+	}
+}
+
+func TestUsageMongoReportsWorkspacesOverTheirPlan(t *testing.T) {
+	f := testmongo.New(t)
+	small, large := primitive.NewObjectID(), primitive.NewObjectID()
+	if _, err := f.DB.Collection("tenants").InsertMany(f.Ctx, []interface{}{models.Tenant{ID: small, Slug: "a-small"}, models.Tenant{ID: large, Slug: "b-large", Plan: models.PlanEnterprise}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		for _, id := range []primitive.ObjectID{small, large} {
+			if _, err := f.DB.Collection("projects").InsertOne(f.Ctx, models.Project{ID: primitive.NewObjectID(), TenantID: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := reportUsage(f.Ctx, f.DB, time.Now(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a-small\tStarter\tprojects\t4/3\tOVER\n", "a-small\tStarter\trecords\t0/20000\tok\n", "b-large\tEnterprise\tprojects\t4/unlimited\tok\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
 	}
 }

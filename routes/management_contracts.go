@@ -55,6 +55,7 @@ var approvedManagementRouteContracts = []ManagementRouteContract{
 	contract("GET", "/api/v1/tenant/auth/security-policy", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSecurityRead),
 	contract("PUT", "/api/v1/tenant/auth/security-policy", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSecurityManage),
 	contract("GET", "/api/v1/tenant/auth/security-policy/history", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSecurityRead),
+	contract("GET", "/api/v1/tenant/plan-usage", IdentityManagement, ManagementScopeTenant, services.PermissionTenantProjectsRead),
 	contract("GET", "/api/v1/tenant/auth/sso/config", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSSORead),
 	contract("PUT", "/api/v1/tenant/auth/sso/config", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSSOManage),
 	contract("DELETE", "/api/v1/tenant/auth/sso/config", IdentityManagement, ManagementScopeTenant, services.PermissionTenantSSOManage),
@@ -192,6 +193,7 @@ func validateManagementContracts(contracts []ManagementRouteContract) error {
 func isManagementRoute(path string) bool {
 	return strings.HasPrefix(path, projectDomainsBase) || strings.HasPrefix(path, "/api/v1/tenant/auth") ||
 		strings.HasPrefix(path, "/api/v1/tenant/projects") ||
+		strings.HasPrefix(path, "/api/v1/tenant/plan-usage") ||
 		strings.HasPrefix(path, "/api/v1/tenant/branding") ||
 		strings.Contains(path, "/tenant-auth/") || strings.Contains(path, "/container") ||
 		strings.Contains(path, "/dynamic/testPipeline") || strings.Contains(path, "/admin/visual-components") || strings.Contains(path, "/admin/page") || strings.Contains(path, "/admin/auth/") || strings.Contains(path, "/roles") ||
