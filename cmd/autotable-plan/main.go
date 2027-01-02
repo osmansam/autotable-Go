@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"time"
 
+	"github.com/osmansam/autotableGo/internal/planusage"
 	"github.com/osmansam/autotableGo/models"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -31,12 +33,16 @@ func run(args []string, out io.Writer) error {
 	database := flags.String("database", "", "explicit database name")
 	tenant := flags.String("tenant", "", "workspace slug; omit to list every workspace and its plan")
 	plan := flags.String("plan", "", "starter, pro, corporate or enterprise; omit to show the current plan")
+	usage := flags.Bool("usage", false, "compare every workspace with its plan limits; reads only")
 	apply := flags.Bool("apply", false, "save the change; without it the change is only previewed")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *uri == "" || *database == "" {
 		return errors.New("explicit --uri and --database are required")
+	}
+	if *usage && (*tenant != "" || *plan != "" || *apply) {
+		return errors.New("--usage covers every workspace and cannot be combined with other actions")
 	}
 	if *tenant == "" && (*plan != "" || *apply) {
 		return errors.New("--plan requires --tenant")
@@ -47,27 +53,72 @@ func run(args []string, out io.Writer) error {
 	if *apply && *plan == "" {
 		return errors.New("--apply requires --plan")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	timeout := 30 * time.Second
+	if *usage {
+		timeout = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(*uri))
 	if err != nil {
 		return errors.New("database connection failed")
 	}
 	defer client.Disconnect(ctx)
+	if *usage {
+		return reportUsage(ctx, client.Database(*database), time.Now(), out)
+	}
 	if *tenant == "" {
 		return listPlans(ctx, client.Database(*database), out)
 	}
 	return changePlan(ctx, client.Database(*database), *tenant, *plan, *apply, out)
 }
 
-func listPlans(ctx context.Context, db *mongo.Database, out io.Writer) error {
+func loadTenants(ctx context.Context, db *mongo.Database) ([]models.Tenant, error) {
 	rows, err := db.Collection("tenants").Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{Key: "slug", Value: 1}}).SetProjection(bson.M{"slug": 1, "name": 1, "plan": 1}))
 	if err != nil {
-		return errors.New("workspaces could not be read")
+		return nil, errors.New("workspaces could not be read")
 	}
 	var tenants []models.Tenant
 	if err := rows.All(ctx, &tenants); err != nil {
-		return errors.New("workspaces could not be read")
+		return nil, errors.New("workspaces could not be read")
+	}
+	return tenants, nil
+}
+
+// reportUsage shows who would be affected if the limits blocked new items.
+func reportUsage(ctx context.Context, db *mongo.Database, now time.Time, out io.Writer) error {
+	tenants, err := loadTenants(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, tenant := range tenants {
+		plan := models.PlanFor(tenant.Plan)
+		usage, err := planusage.Measure(ctx, db, tenant.ID, plan.Limits, now)
+		if err != nil {
+			return fmt.Errorf("usage of workspace %q could not be read", tenant.Slug)
+		}
+		for _, item := range usage {
+			limit, state := "unlimited", "ok"
+			if item.Limit != models.Unlimited {
+				limit = strconv.FormatInt(item.Limit, 10)
+				if item.Used > item.Limit {
+					state = "OVER"
+				} else if item.Used == item.Limit {
+					state = "FULL"
+				}
+			}
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%d/%s\t%s\n", tenant.Slug, plan.Name, item.Key, item.Used, limit, state); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func listPlans(ctx context.Context, db *mongo.Database, out io.Writer) error {
+	tenants, err := loadTenants(ctx, db)
+	if err != nil {
+		return err
 	}
 	for _, tenant := range tenants {
 		if _, err := fmt.Fprintf(out, "%s\t%s\t%s\n", tenant.Slug, models.PlanFor(tenant.Plan).Name, tenant.Name); err != nil {

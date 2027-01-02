@@ -11,12 +11,24 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/osmansam/autotableGo/internal/planusage"
 	"github.com/osmansam/autotableGo/responses"
 	"github.com/osmansam/autotableGo/services"
 	"github.com/osmansam/autotableGo/utils"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 var generateWebsiteContent = services.GenerateWebsiteContent
+
+var countWebsiteAIRequest = func(ctx context.Context, tenantID string) error {
+	id, err := primitive.ObjectIDFromHex(tenantID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return planusage.CountWebsiteAI(ctx, collaborationDatabase(), id, time.Now())
+}
 
 func websiteAIError(c *fiber.Ctx, status int, message string) error {
 	return c.Status(status).JSON(responses.GeneralResponse{Status: status, Message: message})
@@ -29,6 +41,12 @@ func GenerateWebsiteAI(c *fiber.Ctx) error {
 	}
 	if err := request.Validate(); err != nil {
 		return websiteAIError(c, http.StatusBadRequest, err.Error())
+	}
+	// Counting only measures usage for now, so a failed count must not stop the request.
+	if tenantID, _ := c.Locals("tenantID").(string); tenantID != "" {
+		if err := countWebsiteAIRequest(c.Context(), tenantID); err != nil {
+			log.Printf("website AI request could not be counted for workspace %s: %v", tenantID, err)
+		}
 	}
 	result, err := generateWebsiteContent(c.Context(), request)
 	switch {

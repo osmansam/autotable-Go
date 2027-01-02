@@ -12,6 +12,7 @@ func TenantAuthRoutes(app *fiber.App) {
 	ManagementSSORoutes(app)
 	ManagementPasswordResetRoutes(app)
 	TenantSecurityRoutes(app)
+	app.Get("/api/v1/tenant/plan-usage", strictManagementRouteHandlers("GET", "/api/v1/tenant/plan-usage", middlewares.GeneralRateLimit(), controllers.GetPlanUsage)...)
 	projectManagementAuth := app.Group("/api/v1/:tenantSlug/:projectSlug/tenant-auth")
 	app.Get("/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", strictManagementRouteHandlers("GET", "/api/v1/:tenantSlug/:projectSlug/tenant-auth/session", controllers.ManagementProjectSession)...)
 	projectManagementAuth.Post("/refresh", middlewares.DefaultBodySizeLimit(), middlewares.PublicRateLimit(), controllers.ManagementProjectRefresh)
